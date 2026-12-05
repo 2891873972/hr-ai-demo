@@ -1,19 +1,19 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**完成 0/18。T1 首次提交受阻。** 业务功能均为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**完成 1/18。T2 环境验收通过，提交待核验。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
 - 每项完成后停下等确认。T1 只解析依赖，T2 在版本清单确认后才安装。
 - 每项均可更新本文件。修改范围以该项所列文件为限，目录范围仅含设计列出的文件或该项样例。开始前列出具体文件名。一次任务一次本地提交，格式为 `[T编号] 一句话描述`。公开仓库、推送代码、发送群消息和写在线表格均需对应授权。
 - 每项保留验证命令、原始输出、改动摘要与状态。验证通过并核对本地提交后报告提交号。输出中不得包含密钥或真实个人信息。未通过或缺证据时不勾选。
-- 从项目根目录运行命令。T2 起 `python` 指独立环境的解释器。在 PowerShell 中可用 `.\.venv\Scripts\python.exe` 替换。单项测试必须实际发现并运行用例，输出 `OK`，失败、错误和跳过均为 0。需要浏览器、人工或平台证据的项目还须执行表述的手工步骤。
+- 从项目根目录运行命令。T2 起 `python` 指独立环境的解释器。在 PowerShell 中先运行 `conda activate D:\pythonDemo\HR_AI\.venv`。项目解释器是 `.\.venv\python.exe`。单项测试必须实际发现并运行用例，输出 `OK`，失败、错误和跳过均为 0。需要浏览器、人工或平台证据的项目还须执行表述的手工步骤。
 - 全套离线测试命令为 `python -m unittest discover -s tests -v`。所有自动化测试默认禁止外发，真实 API 验收和真实平台联调分别计数。
 - T14–T16 相互独立。缺权限、网络或账单时保留对应项为 **[未验证]**，可在你确认后继续无此依赖的任务。T18 可交付注明限制的版本，不表示全部验收通过。
 
 ## T1 验证记录 · 2026-12-05
 
-**状态：未通过。** 环境、依赖解析和忽略规则已核对，首次本地提交受阻。T1 保留未勾选，T2 未开始。
+**状态：通过。** 已核对环境、依赖清单、忽略规则和首次本地提交 `7bd07e5`。
 
 ### 环境与依赖
 
@@ -72,19 +72,89 @@ data/demo.db
 fatal: Unable to create 'D:/pythonDemo/HR_AI/.git/index.lock': Permission denied
 ```
 
-Git 暂存退出码为 128。当前会话对仓库元数据只有读取权限，且 Git 未解析出提交作者。本轮没有提交号，也未配置远程或推送。恢复仓库写权限并确定作者后，需提交上述 5 个文件，核对提交标题、文件列表与工作区状态。
+首次暂存因仓库写权限受限返回 128。用户随后在本机 PowerShell 完成提交。更新本记录前，在项目目录依次运行 `git --no-optional-locks status -sb`、`git log -1 --format='%h %s' --name-only`、`git rev-list --count HEAD`、`git check-ignore data/demo.db .env .venv/`，输出如下。
+
+```text
+## main
+7bd07e5 [T1] 核对开发环境并锁定 CPU 依赖清单
+
+.gitignore
+DESIGN.md
+PROGRESS.md
+SPEC.md
+requirements.txt
+1
+data/demo.db
+.env
+.venv/
+```
+
+主分支只有 1 条提交，文件列表与 T1 范围一致。核验时工作区干净，未配置远程。本段记录及 T1 勾选在提交后补写，不在 `7bd07e5` 中。
 
 ### 文件变更
 
 - `.gitignore` 排除运行数据、环境、凭据、日志和缓存，保留虚构测试文件。
 - `requirements.txt` 列出 9 项直接依赖和 68 项传递依赖，标注来源、锁定版本、wheel 文件名及哈希。
-- `PROGRESS.md` 登记检查证据与未通过原因。规格与设计原文保持不变。
+- `PROGRESS.md` 登记检查证据、首次暂存失败及后续提交核验结果。规格与设计原文保持不变。
+
+## T2 验证记录 · 2026-12-05
+
+**环境验收通过，提交待核验。** 用户创建项目内的 Conda 环境、安装依赖并下载解压模型。本次仅验证和记录，未重装依赖。环境、压缩包、解压文件和模型缓存均不纳入 Git。
+
+### 依赖与文件
+
+运行 `python -m pip check`，比对已安装版本与清单。读取两套模型各自的 inference.json、inference.pdiparams、inference.yml 并核对 SHA-256。比对对象是用户下载的本地 TAR，未验证发布方签名。导入 paddle、paddleocr、pypdfium2、fastapi 并查询 CUDA 编译状态及运行设备。输出如下。
+
+```text
+No broken requirements found.
+D:\pythonDemo\HR_AI\.venv\python.exe 3.12.16
+Pinned dependencies: 77/77
+PP-OCRv5_mobile_det_infer SHA-256 matches local TAR: 3/3
+PP-OCRv5_mobile_rec_infer SHA-256 matches local TAR: 3/3
+INFO: Could not find files for the given pattern(s).
+D:\pythonDemo\HR_AI\.venv\Lib\site-packages\paddle\utils\cpp_extension\extension_utils.py:712: UserWarning: No ccache found. Please be aware that recompiling all source files may be required. You can download and install ccache from: https://github.com/ccache/ccache/blob/master/doc/INSTALL.md
+  warnings.warn(warning_message)
+False
+device: cpu
+```
+
+### CPU 中文识别
+
+在内存中用微软雅黑绘制一行文字，指定本地模型路径和 CPU，使用 2 个线程，关闭 MKL-DNN、方向分类与图像矫正。测试进程拦截 Python 层对外连接。未上传图片，未调用大模型。输出节选如下。
+
+```text
+expected: 求职意向城市南京
+recognized: 求职意向城市南京
+exact_match: True
+init_s: 2.44 predict_s: 0.35
+```
+
+单次识别用时不含模型初始化。完整简历的文字及字段准确率 **[未验证]**，需要 T6 与 T14 的预标注样例。可选编译缓存 ccache 的缺失警告未阻止识别。
+
+### 环境隔离与 Git
+
+使用 `git check-ignore` 检查环境和两个模型路径。原有 paddle 环境的 Python、PaddleOCR、GPU 版 PaddlePaddle 版本与此前核对一致。输出如下。
+
+```text
+.venv/python.exe
+data/PP-OCRv5_mobile_det_infer/inference.json
+data/PP-OCRv5_mobile_rec_infer/inference.json
+Existing paddle env: 3.10.18 3.1.0 3.1.0
+```
+
+本次需入库的文件仅为本进度记录，含 T1 提交核验和 T2 环境验收。T3 未开始。
+
+当前会话执行 `git add -- PROGRESS.md` 返回 128，尚未生成 T2 提交。需在本机完成提交后核对标题及文件清单。
+
+```text
+fatal: Unable to create 'D:/pythonDemo/HR_AI/.git/index.lock': Permission denied
+```
 
 ## 任务列表
 
 ### 开发环境与数据
 
-- [ ] **T1 核对开发环境与依赖清单**（项目准备，无前置任务）
+- [x] **T1 核对开发环境与依赖清单**（项目准备，无前置任务）
   - 改动范围为 .gitignore、requirements.txt。首次本地提交同时收录已确认的 SPEC.md、DESIGN.md，二者不改内容。
   - 验证时检查 Python 版本，解析 Windows x64 的依赖版本与依赖关系，列出已有 OCR 模型及还需下载的文件。核查 Git 仓库和提交身份，初始化本地仓库后运行 `git check-ignore data/demo.db .env .venv/`。
   - 验收要求 — 3 个路径全部列出，直接依赖与设计一致，传递依赖及版本可核对，安装包数为 0。若解析或本地提交受阻，记录原始错误，不编造版本或提交。
