@@ -1,0 +1,73 @@
+{
+  "resume_text.pdf": {
+    "sha256": "68fd3fa36bfdc84a7627a28a4a97d67d45cf635e682f98278ea376668d2620d4",
+    "fields": {
+      "name": "林清禾",
+      "school": "青岚理工学院",
+      "degree": "本科",
+      "major": null,
+      "direction": "后端开发",
+      "city": "苏州"
+    },
+    "issue": {
+      "key": "major",
+      "reason": "missing",
+      "values": []
+    },
+    "candidate_reply": "计算机科学与技术"
+  },
+  "resume_scan.pdf": {
+    "sha256": "9ec469f0ced516804792dd547979f1d808c272d038212f310c6d707b6a8d9b1b",
+    "fields": {
+      "name": "陈星宇",
+      "school": "明川学院",
+      "degree": "硕士",
+      "major": "应用统计",
+      "direction": "数据分析",
+      "city": null
+    },
+    "issue": {
+      "key": "city",
+      "reason": "missing",
+      "values": []
+    },
+    "candidate_reply": "南京"
+  },
+  "resume_image.png": {
+    "sha256": "073a4230b5c99efd02d5f6b7053740878ccc1b84e05a06389ebbfa7138703307",
+    "fields": {
+      "name": "周亦安",
+      "school": "云桥工学院",
+      "degree": null,
+      "major": "软件工程",
+      "direction": "软件测试",
+      "city": "杭州"
+    },
+    "issue": {
+      "key": "degree",
+      "reason": "missing",
+      "values": []
+    },
+    "candidate_reply": "本科"
+  },
+  "resume_conflict.pdf": {
+    "sha256": "2e049718a8ddb68c9c781740d0ac148343fe9d9d0b71fc1ba412adfd5152db3f",
+    "fields": {
+      "name": "宋明远",
+      "school": "远汀学院",
+      "degree": "本科",
+      "major": "计算机科学与技术",
+      "direction": "前端开发",
+      "city": null
+    },
+    "issue": {
+      "key": "city",
+      "reason": "conflict",
+      "values": [
+        "南京",
+        "苏州"
+      ]
+    },
+    "candidate_reply": "南京"
+  }
+}

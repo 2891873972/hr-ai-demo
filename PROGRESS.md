@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**完成 1/18。T2 环境验收通过，提交待核验。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**完成 2/18。T3 测试通过，待复核与提交。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -89,7 +89,7 @@ data/demo.db
 .venv/
 ```
 
-主分支只有 1 条提交，文件列表与 T1 范围一致。核验时工作区干净，未配置远程。本段记录及 T1 勾选在提交后补写，不在 `7bd07e5` 中。
+核验 T1 时主分支只有 1 条提交，文件列表与 T1 范围一致。核验时工作区干净，未配置远程。本段记录及 T1 勾选在提交后补写，不在 `7bd07e5` 中。
 
 ### 文件变更
 
@@ -99,7 +99,7 @@ data/demo.db
 
 ## T2 验证记录 · 2026-12-05
 
-**环境验收通过，提交待核验。** 用户创建项目内的 Conda 环境、安装依赖并下载解压模型。本次仅验证和记录，未重装依赖。环境、压缩包、解压文件和模型缓存均不纳入 Git。
+**状态：通过。** 已核对本地提交 `27d399c`。 用户创建项目内的 Conda 环境、安装依赖并下载解压模型。本次仅验证和记录，未重装依赖。环境、压缩包、解压文件和模型缓存均不纳入 Git。
 
 ### 依赖与文件
 
@@ -144,10 +144,117 @@ Existing paddle env: 3.10.18 3.1.0 3.1.0
 
 本次需入库的文件仅为本进度记录，含 T1 提交核验和 T2 环境验收。T3 未开始。
 
-当前会话执行 `git add -- PROGRESS.md` 返回 128，尚未生成 T2 提交。需在本机完成提交后核对标题及文件清单。
+首次暂存时，`git add -- PROGRESS.md` 返回 128。以下是当时的错误。
 
 ```text
 fatal: Unable to create 'D:/pythonDemo/HR_AI/.git/index.lock': Permission denied
+```
+
+用户随后在本机完成提交。补写本段前运行 `git --no-optional-locks status -sb`、`git log -2 --format='%h %s'`、`git show --format= --numstat HEAD`、`git diff --check HEAD^ HEAD`、`git ls-files` 和前述忽略规则检查。输出如下。
+
+```text
+## main
+27d399c [T2] 验证 Conda 环境和 CPU OCR 模型
+7bd07e5 [T1] 核对开发环境并锁定 CPU 依赖清单
+76	6	PROGRESS.md
+.gitignore
+DESIGN.md
+PROGRESS.md
+SPEC.md
+requirements.txt
+.venv/python.exe
+data/PP-OCRv5_mobile_det_infer/inference.json
+data/PP-OCRv5_mobile_rec_infer/inference.json
+```
+
+`27d399c` 仅变更本文件，增加 76 行、删除 6 行。差异检查通过，核验时工作区干净，环境和模型均未入库。本段及 T2 勾选在提交之后补写。
+
+## T3 验证记录 · 2026-12-05
+
+**自动化检查通过，待人工复核及本地提交。** 4 份虚构资料位于 `tests/fixtures/`。已逐页渲染查看，核对姓名、学校、学历、专业、求职方向、意向城市。以下为助手核对结果，用户人工复核 **[未验证]**。
+
+### 用于比对的答案
+
+| 文件 | 姓名 | 学校 | 学历 | 专业 | 求职方向 | 意向城市 | 补答示例 |
+|---|---|---|---|---|---|---|---|
+| resume_text.pdf | 林清禾 | 青岚理工学院 | 本科 | 缺失 | 后端开发 | 苏州 | 计算机科学与技术 |
+| resume_scan.pdf | 陈星宇 | 明川学院 | 硕士 | 应用统计 | 数据分析 | 缺失 | 南京 |
+| resume_image.png | 周亦安 | 云桥工学院 | 缺失 | 软件工程 | 软件测试 | 杭州 | 本科 |
+| resume_conflict.pdf | 宋明远 | 远汀学院 | 本科 | 计算机科学与技术 | 前端开发 | 南京、苏州冲突 | 南京 |
+
+前三份用于 F1，共 15 个已知字段、3 个缺项。扫描件中的合肥是学校所在地。第四份仅用于冲突补问，两项均写作唯一意向城市，确认前不得选择其中之一。扫描 PDF 是由虚构简历渲染成图片后制作的清晰扫描样例。
+
+`expected.json` 中的 `fields` 是补答前的答案，缺失或未解决的冲突设为 null。`issue.reason` 区分两种情况，`issue.values` 保留冲突选项。补答示例 `candidate_reply` 仅供模拟候选人使用。识别与补问模块不得读取本文件或本记录。后续先保存识别输出，再单独评分。识别模块隔离和真实效果 **[未验证]**，在 T6、T8 和 T14 核对。
+
+### 固定版本
+
+SHA-256 对应项目目录中的原件。JSON 比对前统一换行符为 LF。测试在验收前检查答案与样例未发生变化。
+
+| 文件 | SHA-256 |
+|---|---|
+| resume_text.pdf | `68fd3fa36bfdc84a7627a28a4a97d67d45cf635e682f98278ea376668d2620d4` |
+| resume_scan.pdf | `9ec469f0ced516804792dd547979f1d808c272d038212f310c6d707b6a8d9b1b` |
+| resume_image.png | `073a4230b5c99efd02d5f6b7053740878ccc1b84e05a06389ebbfa7138703307` |
+| resume_conflict.pdf | `2e049718a8ddb68c9c781740d0ac148343fe9d9d0b71fc1ba412adfd5152db3f` |
+| expected.json | `01e6af8a8147e97d1b3d0c38344200542ecef603dd1e8784f3ac7aa6337df6b5` |
+
+### 测试与提交
+
+在项目 Conda 环境运行 `python -m unittest discover -s tests -p test_fixtures.py -v`，退出码 0。未安装新依赖，未调用 OCR 或付费模型。图片内容由助手逐页核对，自动化测试只检查文件类型、可读性、文字层、答案结构及校验值。
+
+```text
+test_conflict_has_two_exclusive_claims (test_fixtures.FixtureTests.test_conflict_has_two_exclusive_claims) ... ok
+test_frozen_files (test_fixtures.FixtureTests.test_frozen_files) ... ok
+test_png_decodes (test_fixtures.FixtureTests.test_png_decodes) ... ok
+test_scan_is_image_only (test_fixtures.FixtureTests.test_scan_is_image_only) ... ok
+test_text_pdf (test_fixtures.FixtureTests.test_text_pdf) ... ok
+test_three_missing_fields (test_fixtures.FixtureTests.test_three_missing_fields) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.056s
+
+OK
+```
+
+改动为 4 份输入文件、1 份独立答案文件、`tests/test_fixtures.py` 和本记录。首次暂存退出码 128。以下是本地工作区与错误输出。
+
+```text
+M PROGRESS.md
+?? tests/fixtures/expected.json
+?? tests/fixtures/resume_conflict.pdf
+?? tests/fixtures/resume_image.png
+?? tests/fixtures/resume_scan.pdf
+?? tests/fixtures/resume_text.pdf
+?? tests/test_fixtures.py
+fatal: Unable to create 'D:/pythonDemo/HR_AI/.git/index.lock': Permission denied
+```
+
+T3 提交号 **[未验证]**。需要在本机完成一次 T3 提交，核对以上 7 个文件。T4 未开始。
+
+### T3 补充测试 · 三份较复杂的简历
+
+用户提供 3 份标为测试样例的单页文字 PDF，留在 Git 已忽略的 `data/incoming_resumes/`。外部模型调用 0 次。只在进度文件记录汇总，未将原文、联系方式或图片写入仓库。测试并未替换原有 4 个固定样例和答案。
+
+**比较方式。** 助手查看渲染页面，在运行文字与 OCR 对照前记录答案。每份的 5 个已知字段为姓名、完整求职方向、硕士阶段学校、学历、专业。另比较硕士和本科的学校、学历、专业、起止时间是否整组一致。统一全半角、忽略空白后逐项精确比较。两项指标有重叠，不相加。
+
+姓名和求职意向位于页首，但直接读取文字层时，求职意向分别落在第 39、35、35 行。文字层按字符坐标还原顺序。对照组把同一页渲染为 200 DPI 图片，仅将像素传入本地 PP-OCRv5 mobile 模型，CPU 双线程、关闭 MKL-DNN 和方向矫正。两组均按纵向中心相差不超过 4 个 PDF 点聚合为行，再从左到右排序。使用同一套针对本版式的临时规则提取页首字段、配对教育经历。规则未读取文件名或标准答案。
+
+| 样例编号 | 文字层与排序（秒） | 渲染（秒） | OCR 与排序（秒） | 已知字段正确数（文字、OCR） | 教育经历正确数（文字、OCR） |
+|---|---:|---:|---:|---|---|
+| 01 | 0.050 | 0.068 | 38.894 | 5/5、5/5 | 2/2、2/2 |
+| 02 | 0.047 | 0.067 | 35.245 | 5/5、5/5 | 2/2、2/2 |
+| 03 | 0.047 | 0.066 | 35.212 | 5/5、5/5 | 2/2、2/2 |
+
+两组各正确读出 15/15 个已知字段、6/6 段教育经历。每份只标“城市”，两组各读出 3/3 个原值。测试约定只有明确的意向或期望工作地标签才可填入意向城市，因此该字段各留空 3/3。不能据此认定简历上的城市是现居地。三份均无城市冲突。
+
+每份各运行一次。模型初始化另耗 2.563 秒，各列时间均不含字段匹配和评分。此组均为同一模板，渲染图来自清晰的 PDF。实际手机拍摄、跨模板、全文准确率和大模型提取与补问均为 **[未验证]**，需要独立样例及真实 API 结果。这一组不计入既定 F1、F2 验收。
+
+原样例回归命令为 `python -B -m unittest discover -s tests -p test_fixtures.py -v`。输出节选如下。该命令只覆盖原样例，上表来自独立的本地对照测试。
+
+```text
+Ran 6 tests in 0.053s
+
+OK
 ```
 
 ## 任务列表
@@ -159,7 +266,7 @@ fatal: Unable to create 'D:/pythonDemo/HR_AI/.git/index.lock': Permission denied
   - 验证时检查 Python 版本，解析 Windows x64 的依赖版本与依赖关系，列出已有 OCR 模型及还需下载的文件。核查 Git 仓库和提交身份，初始化本地仓库后运行 `git check-ignore data/demo.db .env .venv/`。
   - 验收要求 — 3 个路径全部列出，直接依赖与设计一致，传递依赖及版本可核对，安装包数为 0。若解析或本地提交受阻，记录原始错误，不编造版本或提交。
 
-- [ ] **T2 建立独立 CPU 环境**（F1，依赖 T1）
+- [x] **T2 建立独立 CPU 环境**（F1，依赖 T1）
   - 改动范围为 独立 .venv/ 和 data/ 模型缓存，不纳入 Git。
   - 验证时先确认依赖版本，再按清单安装。运行 `python -m pip check` 和 `python -c "import paddle, paddleocr, pypdfium2, fastapi; print(paddle.is_compiled_with_cuda())"`，检查检测、识别模型文件。
   - 验收要求 — 依赖检查输出 `No broken requirements found.`，CUDA 检查输出 `False`，两套模型均可读取。既有 paddle 环境保持不变。
