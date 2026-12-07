@@ -32,6 +32,11 @@ EXTRACT_SYSTEM = (
     '{"items":[{"key":"name","value":"原值","page":1,"quote":"原文片段"}]}。'
     "key 只能是 name、school、degree、major、direction、city、availability。"
     "value 必须逐字来自 quote，quote 必须逐字来自对应页。"
+    "简历可能有多段教育经历：school、degree、major 只输出最高学历"
+    "（博士高于硕士，硕士高于本科，本科高于大专）对应的同一段，"
+    "不得同时输出本科和其他学历，也不得把不同学校的字段拼在一起。"
+    "direction 必须从“求职意向、期望岗位、求职方向、目标岗位”等明确字段提取完整原文，"
+    "存在时必须输出。city 只取页面明确写出的城市或意向工作地，不要用学校所在地。"
     "未在页面出现的字段不要输出，不要推测，不要合并不同页的不同取值。"
 )
 QUESTION_SYSTEM = (
