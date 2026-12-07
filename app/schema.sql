@@ -1,0 +1,92 @@
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    owner_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS job_hr_access (
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    user_id TEXT NOT NULL,
+    PRIMARY KEY (job_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS candidate_profiles (
+    candidate_id TEXT PRIMARY KEY NOT NULL,
+    fields_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS applications (
+    id TEXT PRIMARY KEY NOT NULL,
+    candidate_id TEXT NOT NULL REFERENCES candidate_profiles(candidate_id),
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    owner_id TEXT NOT NULL,
+    stage TEXT NOT NULL CHECK (stage IN (
+        'screening', 'supplement', 'assessment', 'first_interview', 'final_interview',
+        'negotiation', 'offer_pending', 'accepted', 'declined', 'closed'
+    )),
+    version INTEGER NOT NULL CHECK (version >= 0),
+    next_action TEXT,
+    updated_at TEXT NOT NULL,
+    offer_json TEXT,
+    UNIQUE (candidate_id, job_id)
+);
+
+CREATE TABLE IF NOT EXISTS application_snapshots (
+    application_id TEXT NOT NULL REFERENCES applications(id),
+    version INTEGER NOT NULL CHECK (version >= 0),
+    fields_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (application_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS application_history (
+    application_id TEXT NOT NULL REFERENCES applications(id),
+    version INTEGER NOT NULL CHECK (version >= 0),
+    actor_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('candidate', 'hr', 'interviewer', 'manager')),
+    action TEXT NOT NULL,
+    from_stage TEXT,
+    to_stage TEXT NOT NULL,
+    at TEXT NOT NULL,
+    note TEXT,
+    requested_keys_json TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (application_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS dashboard_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision INTEGER NOT NULL CHECK (revision >= 0)
+);
+
+INSERT OR IGNORE INTO dashboard_state (id, revision) VALUES (1, 0);
+
+CREATE TABLE IF NOT EXISTS todos (
+    application_id TEXT NOT NULL REFERENCES applications(id),
+    kind TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    due_at TEXT,
+    PRIMARY KEY (application_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS sync_events (
+    id TEXT PRIMARY KEY NOT NULL,
+    application_id TEXT NOT NULL REFERENCES applications(id),
+    version INTEGER NOT NULL CHECK (version >= 0),
+    platform TEXT NOT NULL CHECK (platform IN ('wecom', 'tencent')),
+    mode TEXT NOT NULL CHECK (mode IN ('live', 'simulation')),
+    state TEXT NOT NULL CHECK (state IN (
+        'pending', 'sending', 'succeeded', 'failed', 'unknown', 'superseded'
+    )),
+    attempted_at TEXT,
+    error_code TEXT,
+    UNIQUE (application_id, version, platform)
+);
+
+CREATE TABLE IF NOT EXISTS write_receipts (
+    actor_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    request_sha256 TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    PRIMARY KEY (actor_id, request_id)
+);
