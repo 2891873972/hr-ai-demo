@@ -58,3 +58,13 @@ td:first-child { width: 140px; color: #52606d; }
 .field-state { font-size: 12px; color: #829ab1; margin-left: 8px; }
 .conflict { background: #fff7e6; }
 .missing { background: #fef2f2; }
+
+.chat { display: grid; gap: 8px; margin: 12px 0; }
+.bubble {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  line-height: 1.5;
+}
+.bubble.assistant { background: #eef2f7; justify-self: start; }
+.bubble.user { background: #dbeafe; justify-self: end; }

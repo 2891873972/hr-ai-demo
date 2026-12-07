@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.ai import AIClient
+from app.contracts import FieldKey
 from app.main import create_app
 from app.resume import Page, ResumeParseError
 from app.store import Store
@@ -126,6 +127,7 @@ class IntakeTests(unittest.TestCase):
         city = {field["key"]: field for field in patched["fields"]}["city"]
         self.assertEqual((city["state"], city["value"]), ("confirmed", "杭州"))
         self.assertEqual(city["sources"][-1]["kind"], "answer")
+        self.assertEqual(patched["questions"], [])
 
         confirmed_response = self.client.post(
             f"/api/drafts/{draft['id']}/confirm",
@@ -148,6 +150,26 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(
             self.client.get(f"/api/drafts/{draft['id']}").json()["step"], "confirmed"
         )
+
+    def test_partial_answers_remove_only_the_answered_question(self):
+        draft = self.store.create_draft("candidate-01", "backend")
+        self.store.finish_draft(
+            draft.id,
+            [],
+            [
+                {"key": "school", "prompt": "请补充学校。", "origin": "replay"},
+                {"key": "city", "prompt": "请补充意向工作地。", "origin": "replay"},
+            ],
+            extraction_origin="replay",
+        )
+
+        patched = self.store.update_draft_answers(
+            "candidate-01", draft.id, 0, [(FieldKey.CITY, "杭州")]
+        )
+
+        self.assertEqual([question.key for question in patched.questions], [FieldKey.SCHOOL])
+        fields = {field.key: field for field in patched.fields}
+        self.assertEqual(fields[FieldKey.CITY].value, "杭州")
 
     def test_extraction_failure_allows_manual_intake(self):
         response = self.upload(b"broken")

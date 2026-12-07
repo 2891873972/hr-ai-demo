@@ -35,7 +35,11 @@
       <h2>核对资料</h2>
       <p id="draft-step" class="note"></p>
       <p id="draft-error" class="error" hidden></p>
-      <div id="questions"></div>
+      <div id="chat" class="chat"></div>
+      <form id="chat-form" hidden>
+        <label>回答上面的问题 <input id="chat-answer" required></label>
+        <button type="submit">发送回答</button>
+      </form>
       <form id="field-form">
         <table>
           <tbody id="field-rows"></tbody>

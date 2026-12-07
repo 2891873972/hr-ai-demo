@@ -18,7 +18,7 @@ const STEPS = {
   confirmed: "已确认",
 };
 
-const state = { draft: null, poll: null };
+const state = { draft: null, poll: null, transcript: [] };
 
 const $ = (id) => document.getElementById(id);
 
@@ -86,6 +86,8 @@ async function upload() {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.message || "上传失败");
     state.draft = body;
+    state.transcript = [];
+    $("result").hidden = true;
     $("draft-panel").hidden = false;
     renderDraft();
     if (body.step !== "review" && body.step !== "error") schedulePoll();
@@ -122,9 +124,7 @@ function renderDraft() {
   error.hidden = !draft.error_code;
   error.textContent = draft.error_code ? `错误代码：${draft.error_code}` : "";
 
-  $("questions").innerHTML = draft.questions
-    .map((question) => `<p class="note">${escapeHtml(question.prompt)}</p>`)
-    .join("");
+  renderChat();
 
   const byKey = Object.fromEntries(draft.fields.map((field) => [field.key, field]));
   $("field-rows").innerHTML = FIELDS.map((field) => {
@@ -140,6 +140,52 @@ function renderDraft() {
   }).join("");
 
   $("confirm").disabled = draft.step !== "review";
+}
+
+function renderChat() {
+  const draft = state.draft;
+  const bubbles = state.transcript
+    .map((item) => `<div class="bubble ${item.role}">${escapeHtml(item.text)}</div>`)
+    .join("");
+  let prompt;
+  if (draft.step === "review" && draft.questions.length > 0) {
+    prompt = `<div class="bubble assistant">${escapeHtml(draft.questions[0].prompt)}</div>`;
+  } else if (draft.step === "review") {
+    prompt = '<div class="bubble assistant">信息已齐全，请在下方核对并确认。</div>';
+  } else if (draft.step === "error") {
+    prompt = '<div class="bubble assistant">简历读取失败，请在下方手工填写姓名等必填字段。</div>';
+  } else if (draft.step === "confirmed") {
+    prompt = '<div class="bubble assistant">资料已确认。</div>';
+  } else {
+    prompt = '<div class="bubble assistant">正在处理，请稍候…</div>';
+  }
+  $("chat").innerHTML = bubbles + prompt;
+  const canAnswer = draft.step === "review" && draft.questions.length > 0;
+  $("chat-form").hidden = !canAnswer;
+  if (canAnswer) $("chat-answer").focus();
+}
+
+async function answerQuestion(event) {
+  event.preventDefault();
+  const draft = state.draft;
+  const question = draft.questions[0];
+  const value = $("chat-answer").value.trim();
+  if (!question || value === "") return;
+  state.transcript.push({ role: "assistant", text: question.prompt });
+  state.transcript.push({ role: "user", text: value });
+  $("chat-answer").value = "";
+  try {
+    state.draft = await api(`/api/drafts/${draft.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        version: draft.version,
+        answers: [{ key: question.key, value }],
+      }),
+    });
+    renderDraft();
+  } catch (error) {
+    setStatus(error.message, true);
+  }
 }
 
 async function saveAndConfirm(event) {
@@ -182,3 +228,4 @@ $("login-form").addEventListener("submit", login);
 $("logout").addEventListener("click", logout);
 $("upload").addEventListener("click", upload);
 $("field-form").addEventListener("submit", saveAndConfirm);
+$("chat-form").addEventListener("submit", answerQuestion);

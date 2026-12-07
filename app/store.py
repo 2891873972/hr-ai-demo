@@ -753,6 +753,7 @@ class Store:
                 raise Conflict("Draft version has changed", row["version"])
 
             fields = field_map(row["fields_json"])
+            questions = QUESTIONS.validate_python(json.loads(row["questions_json"]))
             seen = set()
             for key, value in answers:
                 key = FieldKey(key)
@@ -780,10 +781,17 @@ class Store:
                 sources.append(Source(kind="answer", page=None, quote=value, value=value))
                 fields[key] = Field(key=key, value=value, state="confirmed", sources=sources)
 
+            remaining = [question for question in questions if question.key not in seen]
             conn.execute(
                 """UPDATE drafts SET version = ?, step = 'review', fields_json = ?,
-                   error_code = NULL, updated_at = ? WHERE id = ?""",
-                (row["version"] + 1, encode_fields(fields), utc_now(), draft_id),
+                   questions_json = ?, error_code = NULL, updated_at = ? WHERE id = ?""",
+                (
+                    row["version"] + 1,
+                    encode_fields(fields),
+                    QUESTIONS.dump_json(remaining).decode("utf-8"),
+                    utc_now(),
+                    draft_id,
+                ),
             )
         return self.get_draft(draft_id, candidate_id)
 
