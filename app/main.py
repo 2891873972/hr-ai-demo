@@ -1,5 +1,6 @@
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256, scrypt
 from hmac import compare_digest
@@ -13,12 +14,25 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import StringConstraints
+from fastapi.staticfiles import StaticFiles
+from pydantic import StringConstraints, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .contracts import ID, Application, Contract, Role, ScreeningAction, Text
-from .store import Conflict, Forbidden, NotFound, Store
+from .ai import AIClient, AIConfigurationError, AIError, Issue, extract_fields, generate_questions
+from .contracts import (
+    ID,
+    Application,
+    Contract,
+    Draft,
+    FieldKey,
+    Role,
+    ScreeningAction,
+    Text,
+    Version,
+)
+from .resume import MAX_FILE_BYTES, ResumeParseError, parse_resume
+from .store import Conflict, DraftNotReady, Forbidden, NotFound, Store
 
 
 COOKIE = "hr_ai_session"
@@ -63,6 +77,26 @@ class Identity(Contract):
 class Job(Contract):
     id: ID
     title: Text
+
+
+class DraftAnswer(Contract):
+    key: FieldKey
+    value: Text | None
+
+
+class DraftAnswers(Contract):
+    version: Version
+    answers: list[DraftAnswer]
+
+    @model_validator(mode="after")
+    def unique_keys(self):
+        if len({answer.key for answer in self.answers}) != len(self.answers):
+            raise ValueError("Each field may be answered only once")
+        return self
+
+
+class DraftConfirmation(Contract):
+    version: Version
 
 
 class ApiError(Exception):
@@ -159,7 +193,17 @@ def require_same_origin(request):
         raise ApiError(403, "origin_forbidden", "写请求必须来自本服务页面")
 
 
-def create_app(store=None, *, passwords=None):
+_AUTO = object()
+
+
+def create_app(
+    store=None,
+    *,
+    passwords=None,
+    ai_client=_AUTO,
+    resume_parser=parse_resume,
+    draft_executor=None,
+):
     sessions = Sessions(demo_passwords(passwords))
     if store is None:
         data_dir = Path(__file__).resolve().parents[1] / "data"
@@ -167,6 +211,64 @@ def create_app(store=None, *, passwords=None):
         store = Store(data_dir / "demo.db")
         for job in DEMO_JOBS:
             store.create_job(*job, if_missing=True)
+        store.fail_unfinished_drafts()
+    if ai_client is _AUTO:
+        try:
+            ai_client = AIClient(store)
+        except AIConfigurationError:
+            ai_client = None
+    executor = draft_executor or ThreadPoolExecutor(
+        max_workers=1, thread_name_prefix="hr-ai-draft"
+    )
+    draft_files = {}
+    draft_files_lock = Lock()
+
+    def pending_issues(fields):
+        issues = []
+        for field in fields:
+            if field.state == "missing":
+                issues.append(Issue(field.key, "missing"))
+            elif field.state == "conflict":
+                issues.append(
+                    Issue(field.key, "conflict", tuple(source.value for source in field.sources))
+                )
+        return issues
+
+    def process_draft(draft_id):
+        with draft_files_lock:
+            uploaded = draft_files.pop(draft_id, None)
+        try:
+            store.set_draft_step(draft_id, "reading")
+            if uploaded is None:
+                raise ResumeParseError("interrupted", 409, "草稿处理已中断，请重新上传")
+            data, mime = uploaded
+            pages = resume_parser(data, mime)
+            store.set_draft_step(draft_id, "extracting")
+            if ai_client is None:
+                raise AIError("ai_unavailable", "未配置模型，可手工补录")
+            extracted = extract_fields(ai_client, pages, draft_id=draft_id)
+            store.set_draft_step(draft_id, "questioning")
+            questions = []
+            error_code = None
+            issues = pending_issues(extracted.fields)
+            if issues:
+                try:
+                    questions = generate_questions(ai_client, issues, draft_id=draft_id)
+                except AIError as error:
+                    error_code = error.code
+            store.finish_draft(
+                draft_id,
+                extracted.fields,
+                questions,
+                extraction_origin=extracted.origin,
+                error_code=error_code,
+            )
+        except ResumeParseError as error:
+            store.fail_draft(draft_id, error.code)
+        except AIError as error:
+            store.fail_draft(draft_id, error.code)
+        except Exception:
+            store.fail_draft(draft_id, "processing_failed")
 
     app = FastAPI(title="HR_AI")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
@@ -198,6 +300,11 @@ def create_app(store=None, *, passwords=None):
     @app.exception_handler(Conflict)
     async def write_conflict(_request, error):
         return error_response(409, "conflict", "记录已更新或请求编号冲突", error.latest_version)
+
+    @app.exception_handler(DraftNotReady)
+    async def draft_not_ready(_request, error):
+        keys = "、".join(key.value for key in error.keys)
+        return error_response(422, "draft_incomplete", f"请先补全必填字段：{keys}")
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_request, error):
@@ -258,7 +365,86 @@ def create_app(store=None, *, passwords=None):
             raise Forbidden("Only HR may perform screening actions")
         return store.apply_screening_action(actor.user_id, idempotency_key, application_id, action)
 
+    @routes.post("/drafts", response_model=Draft, status_code=202)
+    async def upload_draft(actor: CurrentActor, request: Request, job_id: ID):
+        require_same_origin(request)
+        if actor.role != Role.CANDIDATE:
+            raise Forbidden("Only candidates may upload resumes")
+        visible = {
+            job["id"] for job in store.list_jobs(actor.user_id, actor.role, actor.job_ids)
+        }
+        if job_id not in visible:
+            raise NotFound("Job does not exist")
+        declared = request.headers.get("content-length")
+        if declared is not None:
+            try:
+                declared = int(declared)
+            except ValueError:
+                declared = 0
+            if declared > MAX_FILE_BYTES:
+                raise ApiError(413, "file_limit", "简历文件超过 10 MiB")
+        data = await request.body()
+        if not data:
+            raise ApiError(422, "empty_file", "请上传非空简历")
+        draft = store.create_draft(actor.user_id, job_id)
+        with draft_files_lock:
+            draft_files[draft.id] = (data, request.headers.get("content-type", ""))
+        executor.submit(process_draft, draft.id)
+        return store.get_draft(draft.id, actor.user_id)
+
+    @routes.get("/drafts/{draft_id}", response_model=Draft)
+    def read_draft(draft_id: ID, actor: CurrentActor):
+        if actor.role != Role.CANDIDATE:
+            raise Forbidden("Only the candidate may read this draft")
+        return store.get_draft(draft_id, actor.user_id)
+
+    @routes.patch("/drafts/{draft_id}", response_model=Draft)
+    def answer_draft(
+        draft_id: ID,
+        actor: CurrentActor,
+        request: Request,
+        answers: DraftAnswers,
+    ):
+        require_same_origin(request)
+        if actor.role != Role.CANDIDATE:
+            raise Forbidden("Only the candidate may update this draft")
+        return store.update_draft_answers(
+            actor.user_id,
+            draft_id,
+            answers.version,
+            [(answer.key, answer.value) for answer in answers.answers],
+        )
+
+    @routes.post("/drafts/{draft_id}/confirm", response_model=Application)
+    def confirm_draft(
+        draft_id: ID,
+        actor: CurrentActor,
+        request: Request,
+        confirmation: DraftConfirmation,
+    ):
+        require_same_origin(request)
+        if actor.role != Role.CANDIDATE:
+            raise Forbidden("Only the candidate may confirm this draft")
+        return store.confirm_draft(actor.user_id, draft_id, confirmation.version)
+
+    @routes.post("/applications/{application_id}/supplement", response_model=Draft)
+    def supplement_application(
+        application_id: ID,
+        actor: CurrentActor,
+        request: Request,
+        confirmation: DraftConfirmation,
+    ):
+        require_same_origin(request)
+        if actor.role != Role.CANDIDATE:
+            raise Forbidden("Only the candidate may supplement this application")
+        return store.create_supplement_draft(
+            actor.user_id, application_id, confirmation.version
+        )
+
     app.include_router(routes)
+    static_dir = Path(__file__).with_name("static")
+    if static_dir.is_dir():
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
     return app
 
 

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HR_AI 候选人建档</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>HR_AI 候选人建档</h1>
+    <p class="note">仅使用虚构简历。确认前不会生成正式应聘记录。</p>
+    <button id="logout" hidden>退出</button>
+  </header>
+
+  <main>
+    <section id="login-panel" class="card">
+      <h2>候选人登录</h2>
+      <form id="login-form">
+        <label>账号 <input id="account" value="candidate-01" required></label>
+        <label>密码 <input id="password" type="password" required></label>
+        <button type="submit">登录</button>
+      </form>
+    </section>
+
+    <section id="intake-panel" class="card" hidden>
+      <h2>上传简历</h2>
+      <label>应聘岗位 <select id="job"></select></label>
+      <label>简历文件（PDF、PNG、JPEG，不超过 10 MiB） <input id="resume" type="file" accept=".pdf,.png,.jpg,.jpeg"></label>
+      <button id="upload">上传并识别</button>
+      <p id="upload-status" class="note"></p>
+    </section>
+
+    <section id="draft-panel" class="card" hidden>
+      <h2>核对资料</h2>
+      <p id="draft-step" class="note"></p>
+      <p id="draft-error" class="error" hidden></p>
+      <div id="questions"></div>
+      <form id="field-form">
+        <table>
+          <tbody id="field-rows"></tbody>
+        </table>
+        <button id="confirm" type="submit">保存并确认</button>
+      </form>
+      <p id="result" class="success" hidden></p>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

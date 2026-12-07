@@ -91,6 +91,25 @@ CREATE TABLE IF NOT EXISTS write_receipts (
     PRIMARY KEY (actor_id, request_id)
 );
 
+CREATE TABLE IF NOT EXISTS drafts (
+    id TEXT PRIMARY KEY NOT NULL,
+    candidate_id TEXT NOT NULL,
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    application_id TEXT REFERENCES applications(id),
+    application_version INTEGER,
+    version INTEGER NOT NULL CHECK (version >= 0),
+    step TEXT NOT NULL CHECK (step IN (
+        'queued', 'reading', 'extracting', 'questioning', 'review', 'error', 'confirmed'
+    )),
+    fields_json TEXT NOT NULL,
+    questions_json TEXT NOT NULL,
+    extraction_origin TEXT CHECK (extraction_origin IN ('api', 'replay', 'manual')),
+    error_code TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK ((application_id IS NULL) = (application_version IS NULL))
+);
+
 CREATE TABLE IF NOT EXISTS ai_calls (
     id TEXT PRIMARY KEY NOT NULL,
     purpose TEXT NOT NULL CHECK (purpose IN ('extract', 'question', 'summary')),

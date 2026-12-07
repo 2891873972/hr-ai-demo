@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import TypeAdapter, model_validator
 
@@ -12,12 +12,15 @@ from .contracts import (
     ID,
     Application,
     Contract,
+    Draft,
     Field,
     FieldKey,
     History,
+    Question,
     RequestInfo,
     Role,
     ScreeningAction,
+    Source,
     Stage,
     Text,
     Version,
@@ -32,6 +35,7 @@ SCREENING_TRANSITIONS = {
     "close": (Stage.CLOSED, None, None),
 }
 FIELDS = TypeAdapter(list[Field])
+QUESTIONS = TypeAdapter(list[Question])
 SCREENING_ACTION = TypeAdapter(ScreeningAction)
 IDENTIFIER = TypeAdapter(ID)
 SHORT_TEXT = TypeAdapter(Text)
@@ -55,6 +59,17 @@ class Conflict(Exception):
 
 class BudgetExceeded(RuntimeError):
     pass
+
+
+class DraftNotReady(ValueError):
+    def __init__(self, keys):
+        super().__init__("Draft still has unresolved required fields")
+        self.keys = list(keys)
+
+
+DRAFT_STEPS = (
+    "queued", "reading", "extracting", "questioning", "review", "error", "confirmed",
+)
 
 
 class Confirmation(Contract):
@@ -96,6 +111,20 @@ def application_from_row(row):
         next_action=row["next_action"],
         updated_at=row["updated_at"],
         offer=json.loads(row["offer_json"]) if row["offer_json"] else None,
+    )
+
+
+def draft_from_row(row):
+    return Draft(
+        id=row["id"],
+        version=row["version"],
+        job_id=row["job_id"],
+        application_id=row["application_id"],
+        extraction_origin=row["extraction_origin"],
+        step=row["step"],
+        fields=[Field.model_validate(item) for item in json.loads(row["fields_json"])],
+        questions=[Question.model_validate(item) for item in json.loads(row["questions_json"])],
+        error_code=row["error_code"],
     )
 
 
@@ -587,3 +616,230 @@ class Store:
             if row is None:
                 raise NotFound("AI call does not exist")
             return dict(row)
+
+    @staticmethod
+    def _get_draft_row(conn, draft_id):
+        row = conn.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+        if row is None:
+            raise NotFound("Draft does not exist")
+        return row
+
+    def create_draft(self, candidate_id, job_id, *, application_id=None, application_version=None):
+        candidate_id = IDENTIFIER.validate_python(candidate_id)
+        job_id = IDENTIFIER.validate_python(job_id)
+        if (application_id is None) != (application_version is None):
+            raise ValueError("A supplement draft needs both application ID and version")
+        draft_id = uuid4().hex
+        at = utc_now()
+        with self.transaction() as conn:
+            if conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone() is None:
+                raise NotFound("Job does not exist")
+            if application_id is not None:
+                old = self._get_row(conn, application_id)
+                if old["candidate_id"] != candidate_id:
+                    raise Forbidden("The application belongs to another candidate")
+                if old["job_id"] != job_id:
+                    raise Conflict("A supplement must keep the original job", old["version"])
+                if old["stage"] != Stage.SUPPLEMENT or old["version"] != application_version:
+                    raise Conflict("The application is not awaiting this supplement", old["version"])
+                fields = list(self._get_snapshot(conn, application_id, old["version"]).values())
+                fields_json = encode_fields({field.key: field for field in fields})
+                step = "review"
+            else:
+                fields_json = "[]"
+                step = "queued"
+            conn.execute(
+                """INSERT INTO drafts
+                   (id, candidate_id, job_id, application_id, application_version, version,
+                    step, fields_json, questions_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 0, ?, ?, '[]', ?, ?)""",
+                (
+                    draft_id, candidate_id, job_id, application_id, application_version,
+                    step, fields_json, at, at,
+                ),
+            )
+        return self.get_draft(draft_id)
+
+    def create_supplement_draft(self, candidate_id, application_id, version):
+        candidate_id = IDENTIFIER.validate_python(candidate_id)
+        application_id = IDENTIFIER.validate_python(application_id)
+        with closing(self._connect()) as conn:
+            row = self._get_row(conn, application_id)
+            if row["candidate_id"] != candidate_id:
+                raise Forbidden("The application belongs to another candidate")
+            if row["stage"] != Stage.SUPPLEMENT:
+                raise Conflict("The application is not awaiting a supplement", row["version"])
+            if row["version"] != version:
+                raise Conflict("Application version has changed", row["version"])
+            job_id = row["job_id"]
+        return self.create_draft(
+            candidate_id, job_id, application_id=application_id, application_version=version
+        )
+
+    def get_draft(self, draft_id, candidate_id=None):
+        draft_id = IDENTIFIER.validate_python(draft_id)
+        with closing(self._connect()) as conn:
+            row = self._get_draft_row(conn, draft_id)
+            if candidate_id is not None and row["candidate_id"] != candidate_id:
+                raise Forbidden("The draft belongs to another candidate")
+            return draft_from_row(row)
+
+    def set_draft_step(self, draft_id, step):
+        if step not in DRAFT_STEPS:
+            raise ValueError("Invalid draft step")
+        with self.transaction() as conn:
+            row = self._get_draft_row(conn, draft_id)
+            if row["step"] == "confirmed":
+                return
+            conn.execute(
+                "UPDATE drafts SET step = ?, updated_at = ? WHERE id = ?",
+                (step, utc_now(), draft_id),
+            )
+
+    def finish_draft(self, draft_id, fields, questions=(), *, extraction_origin=None, error_code=None):
+        if extraction_origin not in (None, "api", "replay", "manual"):
+            raise ValueError("Invalid extraction origin")
+        fields = FIELDS.validate_python(fields)
+        questions = QUESTIONS.validate_python(list(questions))
+        with self.transaction() as conn:
+            row = self._get_draft_row(conn, draft_id)
+            if row["step"] == "confirmed":
+                return
+            conn.execute(
+                """UPDATE drafts SET step = 'review', fields_json = ?, questions_json = ?,
+                   extraction_origin = ?, error_code = ?, updated_at = ? WHERE id = ?""",
+                (
+                    encode_fields({field.key: field for field in fields}),
+                    QUESTIONS.dump_json(questions).decode("utf-8"),
+                    extraction_origin,
+                    error_code,
+                    utc_now(),
+                    draft_id,
+                ),
+            )
+
+    def fail_draft(self, draft_id, error_code):
+        if not isinstance(error_code, str) or not error_code or len(error_code) > 100:
+            raise ValueError("An error code is required")
+        with self.transaction() as conn:
+            row = self._get_draft_row(conn, draft_id)
+            if row["step"] == "confirmed":
+                return
+            conn.execute(
+                "UPDATE drafts SET step = 'error', error_code = ?, updated_at = ? WHERE id = ?",
+                (error_code, utc_now(), draft_id),
+            )
+
+    def fail_unfinished_drafts(self):
+        with self.transaction() as conn:
+            return conn.execute(
+                """UPDATE drafts SET step = 'error', error_code = 'interrupted', updated_at = ?
+                   WHERE step IN ('queued', 'reading', 'extracting', 'questioning')""",
+                (utc_now(),),
+            ).rowcount
+
+    def update_draft_answers(self, candidate_id, draft_id, version, answers):
+        candidate_id = IDENTIFIER.validate_python(candidate_id)
+        draft_id = IDENTIFIER.validate_python(draft_id)
+        with self.transaction() as conn:
+            row = self._get_draft_row(conn, draft_id)
+            if row["candidate_id"] != candidate_id:
+                raise Forbidden("The draft belongs to another candidate")
+            if row["step"] in ("queued", "reading", "extracting", "questioning"):
+                raise Conflict("The draft is still being processed", row["version"])
+            if row["step"] == "confirmed":
+                raise Conflict("The draft is already confirmed", row["version"])
+            if row["version"] != version:
+                raise Conflict("Draft version has changed", row["version"])
+
+            fields = field_map(row["fields_json"])
+            seen = set()
+            for key, value in answers:
+                key = FieldKey(key)
+                if key in seen:
+                    raise ValueError("Each field may be answered only once")
+                seen.add(key)
+                if value is None:
+                    if key == FieldKey.NAME:
+                        raise DraftNotReady([FieldKey.NAME])
+                    prior = fields.get(key)
+                    fields[key] = Field(
+                        key=key,
+                        value=None,
+                        state="withheld",
+                        sources=list(prior.sources) if prior else [],
+                    )
+                    continue
+                if not isinstance(value, str):
+                    raise ValueError("An answer must be text or null")
+                value = value.strip()
+                if not 1 <= len(value) <= 500:
+                    raise ValueError("An answer must contain 1 to 500 characters")
+                prior = fields.get(key)
+                sources = list(prior.sources) if prior else []
+                sources.append(Source(kind="answer", page=None, quote=value, value=value))
+                fields[key] = Field(key=key, value=value, state="confirmed", sources=sources)
+
+            conn.execute(
+                """UPDATE drafts SET version = ?, step = 'review', fields_json = ?,
+                   error_code = NULL, updated_at = ? WHERE id = ?""",
+                (row["version"] + 1, encode_fields(fields), utc_now(), draft_id),
+            )
+        return self.get_draft(draft_id, candidate_id)
+
+    def confirm_draft(self, candidate_id, draft_id, version):
+        candidate_id = IDENTIFIER.validate_python(candidate_id)
+        draft_id = IDENTIFIER.validate_python(draft_id)
+        with closing(self._connect()) as conn:
+            row = self._get_draft_row(conn, draft_id)
+            if row["candidate_id"] != candidate_id:
+                raise Forbidden("The draft belongs to another candidate")
+            if row["step"] == "confirmed" and row["application_id"]:
+                return self.get_application(row["application_id"])
+            if row["step"] != "review":
+                raise Conflict("The draft is not ready for confirmation", row["version"])
+            if row["version"] != version:
+                raise Conflict("Draft version has changed", row["version"])
+
+            fields = FIELDS.validate_python(json.loads(row["fields_json"]))
+            present = {field.key for field in fields}
+            for key in FieldKey:
+                if key not in present:
+                    fields.append(Field(key=key, value=None, state="withheld", sources=[]))
+
+            confirmed = []
+            unresolved = []
+            for field in fields:
+                if field.state == "conflict":
+                    unresolved.append(field.key)
+                elif field.state == "extracted":
+                    confirmed.append(field.model_copy(update={"state": "confirmed"}))
+                elif field.state == "missing":
+                    if field.key == FieldKey.NAME:
+                        unresolved.append(field.key)
+                    else:
+                        confirmed.append(field.model_copy(update={"state": "withheld"}))
+                else:
+                    confirmed.append(field)
+            if unresolved:
+                raise DraftNotReady(unresolved)
+
+        payload = {
+            "job_id": row["job_id"],
+            "fields": [field.model_dump(mode="json") for field in confirmed],
+        }
+        if row["application_id"]:
+            payload["application_id"] = row["application_id"]
+            payload["version"] = row["application_version"]
+
+        request_id = uuid5(NAMESPACE_URL, f"hr-ai-draft:{draft_id}")
+        application = self.confirm_application(candidate_id, request_id, payload)
+        with self.transaction() as conn:
+            conn.execute(
+                """UPDATE drafts SET step = 'confirmed', application_id = ?,
+                   application_version = COALESCE(application_version, ?),
+                   version = version + 1, error_code = NULL, updated_at = ?
+                   WHERE id = ? AND step != 'confirmed'""",
+                (application.id, application.version, utc_now(), draft_id),
+            )
+        return application
