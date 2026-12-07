@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 10/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 11/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -416,6 +416,24 @@ header prefill: 3/3; rule examples: 4/4
 | 终面权限 | HR、面试官 `final_pass` 均为 403；主管通过后进入 `negotiation` |
 | 模型调用 | 全流程结束后 `ai_calls` 计数为 0 |
 
+## T11 验证记录 · 2026-12-07
+
+**验证通过。** Offer 动作与统计在 [app/workflow.py](app/workflow.py) 和 [app/store.py](app/store.py)，自动化用例为 [tests/test_offer.py](tests/test_offer.py)。
+
+- 谈薪阶段新增 `issue`（模拟发出）和 `close`；待回复阶段新增 `accept`、`decline` 和 `extend`。发出必须有未来回复期限，延期必须晚于当前期限且晚于当前时间，非法期限返回 422。
+- `Offer` 保存批次、发出时间、回复期限、回复状态和回复时间，`simulated` 固定为 `true`。批次按北京时间发出日期划分，延期不改变原批次，不记录具体薪资。
+- 接受和拒绝为终态；逾期只增加待办，不改变回复状态。`check_offer_deadlines` 按“应聘编号＋待办类型”去重，服务启动时补查，默认服务每 30 秒检查一次。
+- 延期、接受或拒绝会清除旧待办。统计按批次返回发出、接受、拒绝、待回复、逾期数量和接受率；分母为 0 时接受率为 `null`，页面显示“暂无数据”。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_offer.py -v` | Ran 5 tests in 1.897s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 80 tests in 19.511s · OK |
+| 同批 4 份 Offer | 接受 1、拒绝 1、待回复 2，其中逾期 1，接受率 0.25 |
+| 重复检查 3 次 | 逾期待办新增数为 1、0、0，库中仅 1 条 |
+| 延期 | 待回复保持 2、逾期降为 0，旧逾期待办关闭，批次仍为 `2026-12-07` |
+| 空批次 | 发出数为 0，接受率为 `null` |
+
 ## 任务列表
 
 ### 开发环境与数据
@@ -474,7 +492,7 @@ header prefill: 3/3; rule examples: 4/4
   - 验证时运行 `python -m unittest discover -s tests -p test_workflow.py -v`，核对下列结果。
   - 验收要求 — 推进、补资料、结束均留痕。并发初筛仅 1 次生效。两类初面反馈缺一不能推进，终面仅主管能决定，模型调用 0 次。
 
-- [ ] **T11 实现 Offer、截止提醒与统计**（F5、F7，依赖 T10）
+- [x] **T11 实现 Offer、截止提醒与统计**（F5、F7，依赖 T10）
   - 改动范围为 app/workflow.py、app/main.py、app/store.py、tests/test_offer.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_offer.py -v`，核对下列结果。
   - 验收要求 — 固定测试时钟，同批 4 份模拟 Offer 为接受 1、拒绝 1、待回复 2，含逾期 1，接受率 25%。检查 3 次只有 1 项逾期待办，延期关闭旧待办。空批次显示暂无数据。
