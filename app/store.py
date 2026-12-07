@@ -17,26 +17,19 @@ from .contracts import (
     FieldKey,
     History,
     Question,
-    RequestInfo,
     Role,
-    ScreeningAction,
     Source,
     Stage,
     Text,
     Version,
 )
+from .workflow import WORKFLOW_ACTION, feedback_complete, transition
 
 
 PROFILE_KEYS = {FieldKey.NAME, FieldKey.SCHOOL, FieldKey.DEGREE, FieldKey.MAJOR}
 REVIEW_FIELDS = {FieldKey.SCHOOL, FieldKey.DEGREE, FieldKey.MAJOR, FieldKey.DIRECTION}
-SCREENING_TRANSITIONS = {
-    "invite": (Stage.ASSESSMENT, "等待测评结果", "assessment"),
-    "request_info": (Stage.SUPPLEMENT, "等待候选人补充资料", "supplement"),
-    "close": (Stage.CLOSED, None, None),
-}
 FIELDS = TypeAdapter(list[Field])
 QUESTIONS = TypeAdapter(list[Question])
-SCREENING_ACTION = TypeAdapter(ScreeningAction)
 IDENTIFIER = TypeAdapter(ID)
 SHORT_TEXT = TypeAdapter(Text)
 BUDGET_MICRO = 10_000_000
@@ -312,40 +305,70 @@ class Store:
             return self._run_write(conn, candidate_id, request_id, payload, confirm)
 
     def apply_screening_action(self, actor_id, request_id, application_id, action):
+        """Keep the original HR-only entry point for screening requests."""
+        return self.apply_action(
+            actor_id, Role.HR, (), request_id, application_id, action
+        )
+
+    def apply_action(self, actor_id, role, assigned_job_ids, request_id, application_id, action):
         actor_id = IDENTIFIER.validate_python(actor_id)
         application_id = IDENTIFIER.validate_python(application_id)
-        command = SCREENING_ACTION.validate_python(action)
+        role = Role(role)
+        command = WORKFLOW_ACTION.validate_python(action)
         payload = {
-            "operation": "screening",
+            "operation": "action",
             "application_id": application_id,
             "data": command.model_dump(mode="json"),
         }
 
         def change():
-            self._expect_stage(row, command.version, Stage.SCREENING)
+            current = Stage(row["stage"])
+            rule = transition(current, command.action)
+            if rule is None:
+                raise Conflict("This action is not allowed at the current stage", row["version"])
+            if role not in rule.roles:
+                raise Forbidden("The role cannot perform this action")
+            if row["version"] != command.version:
+                raise Conflict("Application version or stage has changed", row["version"])
+            if rule.requires_feedback and not feedback_complete(conn, application_id):
+                raise Conflict(
+                    "Both interview feedbacks are required before advancing", row["version"]
+                )
 
-            stage, next_action, todo_kind = SCREENING_TRANSITIONS[command.action]
-            todo_owner = row["candidate_id"] if isinstance(command, RequestInfo) else row["owner_id"]
-            keys = command.keys if isinstance(command, RequestInfo) else []
+            keys = getattr(command, "keys", ())
             version = row["version"] + 1
             at = utc_now()
-            self._update_stage(conn, application_id, stage, version, next_action, at)
+            self._update_stage(conn, application_id, rule.to, version, rule.next_action, at)
+            if rule.todo_kind is None:
+                todo = None
+            else:
+                owner_id = row["candidate_id"] if rule.owner == "candidate" else row["owner_id"]
+                todo = (rule.todo_kind, owner_id)
             self._record_change(
-                conn, application_id, version, at, actor_id, Role.HR, command.action,
-                Stage.SCREENING, stage, note=getattr(command, "note", None), keys=keys,
-                todo=(todo_kind, todo_owner) if todo_kind else None,
+                conn, application_id, version, at, actor_id, role, command.action,
+                current, rule.to, note=getattr(command, "note", None), keys=keys, todo=todo,
             )
             return application_from_row(self._get_row(conn, application_id))
 
         with self.transaction() as conn:
             row = self._get_row(conn, application_id)
+            self._authorize(conn, row, actor_id, role, assigned_job_ids)
+            return self._run_write(conn, actor_id, request_id, payload, change)
+
+    @staticmethod
+    def _authorize(conn, row, actor_id, role, assigned_job_ids):
+        if role == Role.HR:
             grant = conn.execute(
                 "SELECT 1 FROM job_hr_access WHERE job_id = ? AND user_id = ?",
                 (row["job_id"], actor_id),
             ).fetchone()
             if grant is None:
                 raise Forbidden("The user has no HR access to this job")
-            return self._run_write(conn, actor_id, request_id, payload, change)
+        elif role in (Role.INTERVIEWER, Role.MANAGER):
+            if row["job_id"] not in assigned_job_ids:
+                raise Forbidden("The user is not assigned to this job")
+        else:
+            raise Forbidden("The role cannot act on applications")
 
     @staticmethod
     def _update_stage(conn, application_id, stage, version, next_action, at):

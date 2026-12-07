@@ -27,12 +27,12 @@ from .contracts import (
     Draft,
     FieldKey,
     Role,
-    ScreeningAction,
     Text,
     Version,
 )
 from .resume import MAX_FILE_BYTES, ResumeParseError, parse_resume
 from .store import ApplicationExists, Conflict, DraftNotReady, Forbidden, NotFound, Store
+from .workflow import WorkflowAction
 
 
 COOKIE = "hr_ai_session"
@@ -357,17 +357,17 @@ def create_app(
         return store.get_application_detail(application_id, actor.user_id, actor.role, actor.job_ids)
 
     @routes.post("/applications/{application_id}/actions", response_model=Application)
-    def screening_action(
+    def application_action(
         application_id: ID,
         actor: CurrentActor,
         request: Request,
-        action: Annotated[ScreeningAction, Body()],
+        action: Annotated[WorkflowAction, Body()],
         idempotency_key: Annotated[UUID, Header(alias="Idempotency-Key")],
     ):
         require_same_origin(request)
-        if actor.role != Role.HR:
-            raise Forbidden("Only HR may perform screening actions")
-        return store.apply_screening_action(actor.user_id, idempotency_key, application_id, action)
+        return store.apply_action(
+            actor.user_id, actor.role, actor.job_ids, idempotency_key, application_id, action
+        )
 
     @routes.post("/drafts", response_model=Draft, status_code=202)
     async def upload_draft(actor: CurrentActor, request: Request, job_id: ID):
