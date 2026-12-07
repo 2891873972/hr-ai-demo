@@ -483,6 +483,7 @@ def build_summary(client, facts, *, job_title, application_id, draft_id=None):
         "summary",
         SUMMARY_SYSTEM,
         json.dumps(payload, ensure_ascii=False),
+        application_id=application_id,
         draft_id=draft_id,
     )
     clauses = _decode(content).get("clauses")

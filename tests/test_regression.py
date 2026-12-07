@@ -42,7 +42,14 @@ def fake_parser(data, mime):
 
 class ScriptedTransport:
     def __call__(self, body):
-        content = EXTRACTED if body["max_tokens"] == 2048 else QUESTIONS
+        system = body["messages"][0]["content"]
+        if "摘要" in system:
+            facts = json.loads(body["messages"][1]["content"])["facts"]
+            content = {
+                "clauses": [{"fact_id": fact["id"], "phrasing": "brief"} for fact in facts]
+            }
+        else:
+            content = EXTRACTED if body["max_tokens"] == 2048 else QUESTIONS
         return {
             "choices": [{"message": {"content": json.dumps(content, ensure_ascii=False)}}],
             "usage": {"prompt_tokens": 20, "completion_tokens": 10},
@@ -133,6 +140,14 @@ class RegressionTests(unittest.TestCase):
         ).json()
         self.assertEqual(application["stage"], "screening")
         self.assertEqual(len(store.get_history(application["id"])), 1)
+
+        detail = store.get_application_detail(
+            application["id"], "candidate-01", Role.CANDIDATE
+        )
+        self.assertEqual(detail["summary_state"], "ready")
+        self.assertIn("意向工作地：杭州", detail["summary"])
+        self.assertEqual(len(store.platform.messages), 1)
+        self.assertEqual(store.platform.messages[0]["body"], detail["summary"])
 
     def test_concurrent_screening_only_once(self):
         application = self.make_application()

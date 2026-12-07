@@ -48,7 +48,14 @@ class ScriptedTransport:
 
     def __call__(self, body):
         self.calls.append(body["max_tokens"])
-        content = EXTRACTED if body["max_tokens"] == 2048 else QUESTIONS
+        system = body["messages"][0]["content"]
+        if "摘要" in system:
+            facts = json.loads(body["messages"][1]["content"])["facts"]
+            content = {
+                "clauses": [{"fact_id": fact["id"], "phrasing": "brief"} for fact in facts]
+            }
+        else:
+            content = EXTRACTED if body["max_tokens"] == 2048 else QUESTIONS
         return {
             "choices": [{"message": {"content": json.dumps(content, ensure_ascii=False)}}],
             "usage": {"prompt_tokens": 20, "completion_tokens": 10},
@@ -157,7 +164,20 @@ class IntakeTests(unittest.TestCase):
         application = confirmed_response.json()
         self.assertEqual(application["stage"], "screening")
         self.assertEqual(self.counts("applications"), 1)
-        self.assertEqual(self.counts("sync_events"), 1)
+        self.assertEqual(self.counts("sync_events"), 2)
+
+        detail = self.client.get(f"/api/applications/{application['id']}").json()
+        self.assertEqual(detail["summary_state"], "ready")
+        self.assertEqual(detail["summary_origin"], "replay")
+        self.assertIn(f"应聘编号：{application['id']}", detail["summary"])
+        self.assertIn("意向工作地：杭州", detail["summary"])
+        self.assertNotIn("林清禾", detail["summary"])
+        self.assertEqual(self.counts("ai_calls"), 3)
+
+        hr = self.login("hr-1")
+        messages = hr.get("/api/simulation").json()["messages"]
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["body"], detail["summary"])
 
         repeated = self.client.post(
             f"/api/drafts/{draft['id']}/confirm",
@@ -166,6 +186,7 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(repeated.status_code, 200)
         self.assertEqual(repeated.json()["id"], application["id"])
         self.assertEqual(self.counts("applications"), 1)
+        self.assertEqual(self.counts("ai_calls"), 3)
         self.assertEqual(len(self.client.get("/api/applications").json()), 1)
         self.assertEqual(
             self.client.get(f"/api/drafts/{draft['id']}").json()["step"], "confirmed"
@@ -220,6 +241,53 @@ class IntakeTests(unittest.TestCase):
         snapshot = self.store.get_snapshot(result.json()["id"])
         self.assertEqual(snapshot["name"].value, "林清禾")
         self.assertEqual(snapshot["city"].state, "withheld")
+
+    def test_confirmation_without_model_skips_summary_and_push(self):
+        app = create_app(
+            self.store,
+            passwords=self.passwords,
+            ai_client=None,
+            resume_parser=fake_parser,
+            draft_executor=InlineExecutor(),
+        )
+        client = self.enterContext(
+            TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+        )
+        self.assertEqual(
+            client.post(
+                "/api/session",
+                json={"account": "candidate-01", "password": self.passwords["candidate-01"]},
+            ).status_code,
+            200,
+        )
+        draft = client.post(
+            "/api/drafts?job_id=analyst",
+            content=b"broken",
+            headers={"Content-Type": "application/pdf"},
+        ).json()
+        self.assertEqual(draft["step"], "error")
+
+        manual = client.patch(
+            f"/api/drafts/{draft['id']}",
+            json={
+                "version": draft["version"],
+                "answers": [
+                    {"key": "name", "value": "林清禾"},
+                    {"key": "school", "value": "青岚理工学院"},
+                ],
+            },
+        ).json()
+        result = client.post(
+            f"/api/drafts/{draft['id']}/confirm", json={"version": manual["version"]}
+        )
+        self.assertEqual(result.status_code, 200)
+
+        detail = client.get(f"/api/applications/{result.json()['id']}").json()
+        self.assertEqual(detail["summary_state"], "failed")
+        self.assertIsNone(detail["summary"])
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            platforms = [row[0] for row in conn.execute("SELECT platform FROM sync_events")]
+        self.assertEqual(platforms, ["tencent"])
 
     def test_only_the_owner_can_read_or_change_a_draft(self):
         draft = self.upload().json()

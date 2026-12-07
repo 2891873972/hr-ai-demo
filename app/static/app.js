@@ -404,6 +404,10 @@ function renderDetail() {
     `${jobTitle(application.job_id)} · ${stageLabel(application.stage)} · 负责人 ${application.owner_id}` +
     ` · 版本 ${application.version} · 更新 ${formatTime(application.updated_at)}${offerText}`;
 
+  const summary = detail.summary_state === "ready" ? detail.summary : null;
+  $("detail-ai").hidden = !summary;
+  $("detail-ai-text").textContent = summary || "";
+
   const labels = Object.fromEntries(FIELDS.map((field) => [field.key, field.label]));
   $("detail-fields").innerHTML = detail.fields.map((field) => `
     <tr><td>${labels[field.key] || field.key}</td><td>${escapeHtml(field.value || "未提供")}</td></tr>

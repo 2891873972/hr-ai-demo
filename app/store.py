@@ -36,6 +36,10 @@ from .workflow import (
 
 PROFILE_KEYS = {FieldKey.NAME, FieldKey.SCHOOL, FieldKey.DEGREE, FieldKey.MAJOR}
 REVIEW_FIELDS = {FieldKey.SCHOOL, FieldKey.DEGREE, FieldKey.MAJOR, FieldKey.DIRECTION}
+SUMMARY_FIELDS = (
+    FieldKey.SCHOOL, FieldKey.DEGREE, FieldKey.MAJOR,
+    FieldKey.DIRECTION, FieldKey.CITY, FieldKey.AVAILABILITY,
+)
 FIELDS = TypeAdapter(list[Field])
 QUESTIONS = TypeAdapter(list[Question])
 IDENTIFIER = TypeAdapter(ID)
@@ -149,6 +153,16 @@ class Store:
         schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
         with closing(self._connect()) as conn:
             conn.executescript("BEGIN IMMEDIATE;\n" + schema + "\nCOMMIT;")
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(applications)")}
+            if "summary_state" not in columns:
+                conn.executescript(
+                    """BEGIN IMMEDIATE;
+                       ALTER TABLE applications ADD COLUMN summary_text TEXT;
+                       ALTER TABLE applications ADD COLUMN summary_origin TEXT;
+                       ALTER TABLE applications ADD COLUMN summary_state TEXT NOT NULL
+                           DEFAULT 'pending';
+                       COMMIT;"""
+                )
 
     def _connect(self):
         conn = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
@@ -303,6 +317,12 @@ class Store:
                 )
             else:
                 self._update_stage(conn, application_id, Stage.SCREENING, version, "HR 初筛", at)
+                conn.execute(
+                    """UPDATE applications
+                       SET summary_text = NULL, summary_origin = NULL, summary_state = 'pending'
+                       WHERE id = ?""",
+                    (application_id,),
+                )
             conn.execute(
                 """INSERT INTO application_snapshots
                    (application_id, version, fields_json, created_at) VALUES (?, ?, ?, ?)""",
@@ -755,6 +775,8 @@ class Store:
 
     @staticmethod
     def _wecom_body(conn, app, job_title, version):
+        if app["summary_text"]:
+            return app["summary_text"]
         labels = (
             (FieldKey.SCHOOL, "学校"),
             (FieldKey.DEGREE, "学历"),
@@ -854,6 +876,56 @@ class Store:
     def get_application(self, application_id):
         with closing(self._connect()) as conn:
             return application_from_row(self._get_row(conn, application_id))
+
+    def summary_inputs(self, application_id):
+        """Return the summary state plus confirmed facts for the current snapshot."""
+        application_id = IDENTIFIER.validate_python(application_id)
+        with closing(self._connect()) as conn:
+            row = self._get_row(conn, application_id)
+            job = conn.execute(
+                "SELECT title FROM jobs WHERE id = ?", (row["job_id"],)
+            ).fetchone()
+            fields = self._get_snapshot(conn, application_id, row["version"])
+            facts = []
+            for index, key in enumerate(SUMMARY_FIELDS, 1):
+                field = fields.get(key)
+                if field is not None and field.state == "confirmed" and field.value:
+                    facts.append({"id": f"f{index}", "key": key.value, "value": field.value})
+            return row["summary_state"], job["title"], facts
+
+    def set_summary(self, application_id, version, text, origin):
+        """Store a validated summary for the exact confirmed version."""
+        application_id = IDENTIFIER.validate_python(application_id)
+        if origin not in ("api", "replay", "manual"):
+            raise ValueError("Invalid summary origin")
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000:
+            raise ValueError("Invalid summary text")
+        with self.transaction() as conn:
+            row = self._get_row(conn, application_id)
+            if row["version"] != version:
+                return False
+            conn.execute(
+                """UPDATE applications
+                   SET summary_text = ?, summary_origin = ?, summary_state = 'ready'
+                   WHERE id = ? AND version = ?""",
+                (text.strip(), origin, application_id, version),
+            )
+            return True
+
+    def fail_summary(self, application_id, version):
+        """Mark the summary as failed so that no group message is queued."""
+        application_id = IDENTIFIER.validate_python(application_id)
+        with self.transaction() as conn:
+            row = self._get_row(conn, application_id)
+            if row["version"] != version:
+                return False
+            conn.execute(
+                """UPDATE applications
+                   SET summary_text = NULL, summary_origin = NULL, summary_state = 'failed'
+                   WHERE id = ? AND version = ?""",
+                (application_id, version),
+            )
+            return True
 
     def get_snapshot(self, application_id, version=None):
         with closing(self._connect()) as conn:
@@ -977,9 +1049,9 @@ class Store:
                 "application": self._visible_application(row, role),
                 "fields": fields,
                 "history": [item.model_dump(by_alias=True) for item in history],
-                "summary": None,
-                "summary_origin": None,
-                "summary_state": "pending",
+                "summary": row["summary_text"],
+                "summary_origin": row["summary_origin"],
+                "summary_state": row["summary_state"],
                 "sync": sync,
             }
 

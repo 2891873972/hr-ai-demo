@@ -19,7 +19,16 @@ from pydantic import AwareDatetime, Field as Rule, StringConstraints, model_vali
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .ai import AIClient, AIConfigurationError, AIError, Issue, extract_fields, generate_questions
+from .ai import (
+    AIClient,
+    AIConfigurationError,
+    AIError,
+    Fact,
+    Issue,
+    build_summary,
+    extract_fields,
+    generate_questions,
+)
 from .contracts import (
     ID,
     Application,
@@ -333,6 +342,28 @@ def create_app(
         except Exception:
             store.fail_draft(draft_id, "processing_failed")
 
+    def generate_summary(application):
+        """Build a traceable summary once; failures never block the workflow."""
+        state, job_title, facts = store.summary_inputs(application.id)
+        if state == "ready":
+            return True
+        if ai_client is None or not facts:
+            store.fail_summary(application.id, application.version)
+            return False
+        try:
+            result = build_summary(
+                ai_client,
+                [Fact(item["id"], FieldKey(item["key"]), item["value"]) for item in facts],
+                job_title=job_title,
+                application_id=application.id,
+            )
+        except AIError:
+            store.fail_summary(application.id, application.version)
+            return False
+        return store.set_summary(
+            application.id, application.version, result.text, result.origin
+        )
+
     app = FastAPI(title="HR_AI")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     routes = APIRouter(prefix="/api")
@@ -544,6 +575,11 @@ def create_app(
         if actor.role != Role.CANDIDATE:
             raise Forbidden("Only the candidate may confirm this draft")
         application = store.confirm_draft(actor.user_id, draft_id, confirmation.version)
+        if generate_summary(application):
+            try:
+                store.queue_wecom(application.id)
+            except Conflict:
+                pass
         store.flush_sync(application.id)
         return application
 

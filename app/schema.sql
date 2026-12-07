@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS applications (
     next_action TEXT,
     updated_at TEXT NOT NULL,
     offer_json TEXT,
+    summary_text TEXT,
+    summary_origin TEXT CHECK (summary_origin IN ('api', 'replay', 'manual')),
+    summary_state TEXT NOT NULL DEFAULT 'pending'
+        CHECK (summary_state IN ('pending', 'ready', 'failed')),
     UNIQUE (candidate_id, job_id)
 );
 
