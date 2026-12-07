@@ -376,6 +376,24 @@ header prefill: 3/3; rule examples: 4/4
 | 补问键集合 | `missing_question`、`unexpected_question` |
 | 摘要禁显与城市 | `forbidden_fact`、`missing_city`、`duplicate_fact`、`invalid_phrasing` |
 
+## T9 验证记录 · 2026-12-07
+
+**自动化验证通过，已核对本地提交 `281977f`。浏览器登录已验证，上传与确认的手工步骤尚未执行，因此任务暂不勾选。**
+
+- `drafts` 表保存草稿、版本、处理步骤、字段、补问、提取来源与失败代码；服务启动时把未完成的草稿标为 `interrupted`。
+- 新增 `POST /api/drafts`、`GET /api/drafts/{id}`、`PATCH /api/drafts/{id}`、`POST /api/drafts/{id}/confirm` 和 `POST /api/applications/{id}/supplement`。上传返回 202，后台串行执行读取、提取和补问；测试用同步执行器。
+- 候选人只能读取、修改和确认自己的草稿；HR 上传和读取草稿均返回 403。确认前 `applications` 与 `sync_events` 均为 0 条。
+- 重复确认使用按草稿固定的请求编号，返回同一应聘记录，数据库仍只有 1 条。补交沿用原应聘编号，确认后回到 `screening`。
+- 解析或模型失败时草稿进入 `error`，候选人可手工填写必填字段后确认；未填写的选填字段在确认时标为 `withheld`。
+- 静态页面为 `app/static/index.html`、`app.js`、`style.css`，提供登录、岗位选择、上传、轮询进度、字段修正和确认。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_intake.py -v` | Ran 7 tests in 3.125s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 67 tests in 11.486s · OK |
+| 浏览器登录 | 页面 200，`candidate-01` 登录成功，上传面板和岗位下拉框可见，含“后端开发” |
+| 浏览器上传与确认 | **[未验证]**，需人工选择文件、核对补问并确认 |
+
 ## 任务列表
 
 ### 开发环境与数据
