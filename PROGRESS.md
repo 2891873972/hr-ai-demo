@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 5/18 项。T6 验证通过，待本地提交。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 8/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -322,7 +322,7 @@ header prefill: 3/3; rule examples: 4/4
 
 ## T6 验证记录 · 2026-12-07
 
-**验证通过，待本地提交。** 解析入口 `app/resume.py::parse_resume` 接收简历字节和 MIME，逐页返回页码、处理路径、文字和耗时。有可读文字的 PDF 页按坐标还原阅读顺序，扫描页按 200 DPI 渲染后用本机 PP-OCRv5 mobile 识别。PNG 和 JPEG 直接走同一套 CPU OCR。模型首次用于图片识别时加载，使用两个 CPU 线程。
+**验证通过，已核对本地提交 `24d3052`。** 解析入口 `app/resume.py::parse_resume` 接收简历字节和 MIME，逐页返回页码、处理路径、文字和耗时。有可读文字的 PDF 页按坐标还原阅读顺序，扫描页按 200 DPI 渲染后用本机 PP-OCRv5 mobile 识别。PNG 和 JPEG 直接走同一套 CPU OCR。模型首次用于图片识别时加载，使用两个 CPU 线程。
 
 | 输入 | 页码 | 路径 | 耗时 | 对照答案中的已知值出现在页面文字中 |
 |---|---:|---|---:|---:|
@@ -339,6 +339,42 @@ header prefill: 3/3; rule examples: 4/4
 | `python -B -m unittest discover -s tests -p test_resume.py -v` | Ran 9 tests in 0.309s · OK |
 | `python -B -m unittest discover -s tests -v` | Ran 37 tests in 6.437s · OK |
 | 输入校验 | 空、损坏、加密、格式不符或超过 10 MiB、5 页、2,500 万像素、20,000 字符的输入均拒收。识别为空返回可手工录入的错误 |
+
+## T7 验证记录 · 2026-12-07
+
+**验证通过，已核对本地提交 `b42b1e8`。** [app/ai.py](app/ai.py) 实现预算预留、真实调用、结算与失败保留；[app/store.py](app/store.py) 与 [app/schema.sql](app/schema.sql) 增加 `ai_calls` 账本表。提取、补问、摘要的请求构造和结果校验同在 `app/ai.py`，因此该文件随 T7 提交，T8 的样例与测试在后续提交。
+
+- 单次预留按官方高峰价上限计算：提取 2,113,536 微元，补问和摘要各 2,101,248 微元；账本总额上限 10,000,000 微元。
+- 扣费状态分 `reserved`、`settled`、`unverified`。超时、缺用量、实际用量超过预留时保留全额预留，等待账单核实。
+- 模型默认 `deepseek-flash`，Base URL 默认 `https://api.deepseek.com`，请求路径 `/chat/completions`；密钥按 `DEEPSEEK_API_KEY`、`HR_AI_DEEPSEEK_API_KEY`、`DS_API_KEY` 顺序读取，只记录变量名，不记录值。
+- 2026-12-07 本机最小真实调用成功：输入 44 tokens、输出 12 tokens，结算 184 微元（约 0.000184 元），耗时约 1.1 秒。该探针只验证连通与计费，不计入 T14 的简历效果验收。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_budget.py -v` | Ran 10 tests in 0.349s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 60 tests in 7.483s · OK |
+| 并发 | 两个线程同时预留 6,000,000 微元时仅一个成功，另一个被 `BudgetExceeded` 拒绝 |
+| 重试与重启 | 两次调用各记一条账本，重启后已结算额不变 |
+| 超预算与价格不明 | 请求发送次数为 0，不写入账本 |
+| 超时、缺用量 | 状态为 `unverified`，预留额保留 |
+
+## T8 验证记录 · 2026-12-07
+
+**验证通过，已核对本地提交 `9164dbf`。** 回放样例位于 `tests/fixtures/ai/`，自动化用例为 [tests/test_ai.py](tests/test_ai.py)。提取、补问和摘要函数在 T7 提交的 `app/ai.py` 中，已逐项核对。
+
+- 字段提取逐项校验页码、原文片段与取值包含关系；伪造页码或片段被拒收。同字段出现不同取值记为 `conflict` 并保留全部来源；未提及字段记为 `missing`，不从学校所在地推断意向城市。
+- 补问用 3 个缺项和 1 个城市冲突回放，得到 4/4 个指向待核字段的问题；问题集合与待核字段不一致、重复或越界均被拒绝。未提及的到岗时间默认不追问。
+- 摘要只接受学校、学历、专业、求职方向、意向城市和到岗时间；姓名等禁显字段在调用前拒绝。已确认城市必须引用，重复引用、未知来源、非法句式均被拒绝。
+- 回放结果在返回对象和问题来源中标记 `replay`；真实 API 结果标记 `api`。真实提取准确率与摘要质量仍由 T14 验证。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_ai.py -v` | Ran 13 tests in 0.456s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 60 tests in 7.483s · OK |
+| 伪造来源 | `invalid_source`，不生成字段 |
+| 空白或截断 | `empty_output`、`invalid_json` |
+| 补问键集合 | `missing_question`、`unexpected_question` |
+| 摘要禁显与城市 | `forbidden_fact`、`missing_city`、`duplicate_fact`、`invalid_phrasing` |
 
 ## 任务列表
 
@@ -371,17 +407,17 @@ header prefill: 3/3; rule examples: 4/4
 
 ### 简历识别与 AI 建档
 
-- [ ] **T6 实现按页解析与 CPU OCR**（F1，依赖 T3）
+- [x] **T6 实现按页解析与 CPU OCR**（F1，依赖 T3）
   - 改动范围为 app/resume.py、tests/test_resume.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_resume.py -v`，核对下列结果。
   - 验收要求 — 读取三份主测试 PDF，记录逐页路径与耗时，文字页 OCR 调用 0 次。另用专项扫描页和 PNG 验证 CPU OCR。空、损坏、加密、超过 10 MiB 或 5 页的文件拒收，付费请求 0 次。
 
-- [ ] **T7 实现模型调用预算与账本**（F8，依赖 T4）
+- [x] **T7 实现模型调用预算与账本**（F8，依赖 T4）
   - 改动范围为 app/ai.py、app/store.py、tests/test_budget.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_budget.py -v`，核对下列结果。
   - 验收要求 — 用模拟响应检验并发、重试、超时、缺用量和重启。已结算额加预留额不超过 10 元。无法确认价格或超预算时发出请求 0 次，超时预留不丢失。
 
-- [ ] **T8 实现字段提取、补问和摘要**（F1、F2、F4，依赖 T3、T6、T7）
+- [x] **T8 实现字段提取、补问和摘要**（F1、F2、F4，依赖 T3、T6、T7）
   - 改动范围为 app/ai.py、tests/fixtures/、tests/test_ai.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_ai.py -v`，核对下列结果。
   - 验收要求 — 回放 3 个缺项和 1 个冲突，4/4 问题指向待核字段。伪造来源、禁显字段、空白或截断响应均被拦截。回放结果标明来源。
