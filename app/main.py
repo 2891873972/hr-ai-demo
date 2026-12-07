@@ -30,6 +30,7 @@ from .contracts import (
     Text,
     Version,
 )
+from .integrations import LedgerRow, SimulationView, SyncView
 from .resume import MAX_FILE_BYTES, ResumeParseError, parse_resume
 from .store import (
     ApplicationExists,
@@ -104,6 +105,15 @@ class DraftAnswers(Contract):
 
 
 class DraftConfirmation(Contract):
+    version: Version
+
+
+class RemarkUpdate(Contract):
+    version: Version
+    remark: Text | None
+
+
+class SyncRetry(Contract):
     version: Version
 
 
@@ -389,9 +399,37 @@ def create_app(
         idempotency_key: Annotated[UUID, Header(alias="Idempotency-Key")],
     ):
         require_same_origin(request)
-        return store.apply_action(
+        result = store.apply_action(
             actor.user_id, actor.role, actor.job_ids, idempotency_key, application_id, action
         )
+        store.flush_sync(application_id)
+        return result
+
+    @routes.get("/simulation", response_model=SimulationView)
+    def simulation(actor: CurrentActor):
+        return store.simulation_view(actor.user_id, actor.role, actor.job_ids)
+
+    @routes.patch("/simulation/rows/{application_id}", response_model=LedgerRow)
+    def simulation_remark(
+        application_id: ID,
+        actor: CurrentActor,
+        request: Request,
+        update: RemarkUpdate,
+    ):
+        require_same_origin(request)
+        return store.update_simulation_remark(
+            actor.user_id, application_id, update.version, update.remark
+        )
+
+    @routes.post("/sync/{event_id}/retry", response_model=SyncView, status_code=202)
+    def retry_sync(
+        event_id: ID,
+        actor: CurrentActor,
+        request: Request,
+        retry: SyncRetry,
+    ):
+        require_same_origin(request)
+        return store.retry_sync(actor.user_id, event_id, retry.version)
 
     @routes.post("/drafts", response_model=Draft, status_code=202)
     async def upload_draft(actor: CurrentActor, request: Request, job_id: ID):
@@ -453,7 +491,9 @@ def create_app(
         require_same_origin(request)
         if actor.role != Role.CANDIDATE:
             raise Forbidden("Only the candidate may confirm this draft")
-        return store.confirm_draft(actor.user_id, draft_id, confirmation.version)
+        application = store.confirm_draft(actor.user_id, draft_id, confirmation.version)
+        store.flush_sync(application.id)
+        return application
 
     @routes.post("/applications/{application_id}/supplement", response_model=Draft)
     def supplement_application(

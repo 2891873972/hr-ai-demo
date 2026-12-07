@@ -24,6 +24,7 @@ from .contracts import (
     Text,
     Version,
 )
+from .integrations import LedgerRow, Receipt, SimulationPlatform, SimulationView, SyncView
 from .workflow import (
     WORKFLOW_ACTION,
     beijing_batch,
@@ -137,13 +138,14 @@ def draft_from_row(row):
 
 
 class Store:
-    def __init__(self, db_path, *, ledger_mode="simulation"):
+    def __init__(self, db_path, *, ledger_mode="simulation", platform=None):
         if ledger_mode not in ("simulation", "live"):
             raise ValueError("Invalid ledger mode")
         if str(db_path) == ":memory:":
             raise ValueError("Use a SQLite file so that requests share a database")
         self.db_path = Path(db_path).resolve()
         self.ledger_mode = ledger_mode
+        self.platform = platform or SimulationPlatform()
         schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
         with closing(self._connect()) as conn:
             conn.executescript("BEGIN IMMEDIATE;\n" + schema + "\nCOMMIT;")
@@ -523,6 +525,250 @@ class Store:
             """INSERT INTO sync_events (id, application_id, version, platform, mode, state)
                VALUES (?, ?, ?, 'tencent', ?, 'pending')""",
             (uuid4().hex, application_id, version, self.ledger_mode),
+        )
+
+    @staticmethod
+    def _sync_view(row):
+        return SyncView(
+            id=row["id"],
+            platform=row["platform"],
+            mode=row["mode"],
+            state=row["state"],
+            attempted_at=row["attempted_at"],
+            error_code=row["error_code"],
+        )
+
+    @staticmethod
+    def _event_row(conn, event_id):
+        row = conn.execute("SELECT * FROM sync_events WHERE id = ?", (event_id,)).fetchone()
+        if row is None:
+            raise NotFound("Sync event does not exist")
+        return row
+
+    def get_sync_event(self, event_id):
+        event_id = IDENTIFIER.validate_python(event_id)
+        with closing(self._connect()) as conn:
+            return self._sync_view(self._event_row(conn, event_id))
+
+    def queue_wecom(self, application_id):
+        """Queue one simulated WeCom push for the latest candidate confirmation."""
+        application_id = IDENTIFIER.validate_python(application_id)
+        with self.transaction() as conn:
+            row = self._get_row(conn, application_id)
+            latest = conn.execute(
+                """SELECT action, version FROM application_history
+                   WHERE application_id = ? ORDER BY version DESC LIMIT 1""",
+                (application_id,),
+            ).fetchone()
+            if latest is None or latest["action"] != "confirm":
+                raise Conflict(
+                    "Webhook requires a candidate-confirmed version", row["version"]
+                )
+            version = latest["version"]
+            existing = conn.execute(
+                """SELECT * FROM sync_events
+                   WHERE application_id = ? AND version = ? AND platform = 'wecom'""",
+                (application_id, version),
+            ).fetchone()
+            if existing:
+                return self._sync_view(existing)
+            conn.execute(
+                """UPDATE sync_events SET state = 'superseded'
+                   WHERE application_id = ? AND platform = 'wecom' AND version < ?
+                   AND state IN ('pending', 'failed')""",
+                (application_id, version),
+            )
+            event_id = uuid4().hex
+            conn.execute(
+                """INSERT INTO sync_events (id, application_id, version, platform, mode, state)
+                   VALUES (?, ?, ?, 'wecom', ?, 'pending')""",
+                (event_id, application_id, version, self.ledger_mode),
+            )
+            return self._sync_view(self._event_row(conn, event_id))
+
+    def flush_sync(self, application_id=None):
+        """Claim and deliver pending sync events without touching business state."""
+        if application_id is not None:
+            application_id = IDENTIFIER.validate_python(application_id)
+        with closing(self._connect()) as conn:
+            sql = "SELECT id FROM sync_events WHERE state = 'pending'"
+            params = []
+            if application_id is not None:
+                sql += " AND application_id = ?"
+                params.append(application_id)
+            sql += " ORDER BY application_id, version, platform"
+            event_ids = [row["id"] for row in conn.execute(sql, params)]
+        return [
+            self._deliver(event_id)
+            for event_id in event_ids
+            if self._claim_event(event_id)
+        ]
+
+    def _claim_event(self, event_id):
+        with self.transaction() as conn:
+            return conn.execute(
+                """UPDATE sync_events SET state = 'sending', attempted_at = ?
+                   WHERE id = ? AND state = 'pending'""",
+                (utc_now(), event_id),
+            ).rowcount == 1
+
+    def _finish(self, event_id, state, error_code):
+        with self.transaction() as conn:
+            conn.execute(
+                """UPDATE sync_events SET state = ?, error_code = ?
+                   WHERE id = ? AND state IN ('sending', 'pending')""",
+                (state, error_code, event_id),
+            )
+
+    def _deliver(self, event_id):
+        with closing(self._connect()) as conn:
+            event = self._event_row(conn, event_id)
+            app = self._get_row(conn, event["application_id"])
+            stale = event["version"] != app["version"]
+            if stale:
+                body = payload = job_title = None
+            else:
+                job = conn.execute(
+                    "SELECT title FROM jobs WHERE id = ?", (app["job_id"],)
+                ).fetchone()
+                job_title = job["title"]
+                body = payload = None
+                if event["mode"] == "simulation":
+                    if event["platform"] == "wecom":
+                        body = self._wecom_body(conn, app, job_title, event["version"])
+                    else:
+                        payload = {
+                            "application_id": app["id"],
+                            "job_id": app["job_id"],
+                            "job_title": job_title,
+                            "stage": app["stage"],
+                            "owner_id": app["owner_id"],
+                            "updated_at": app["updated_at"],
+                            "version": event["version"],
+                        }
+        if stale:
+            self._finish(event_id, "superseded", None)
+            return self.get_sync_event(event_id)
+        if event["mode"] != "simulation":
+            self._finish(event_id, "unknown", "live_not_configured")
+            return self.get_sync_event(event_id)
+        try:
+            if event["platform"] == "wecom":
+                receipt = self.platform.send_wecom(
+                    app["id"], app["job_id"], body, utc_now()
+                )
+            else:
+                receipt = self.platform.sync_tencent(payload, utc_now())
+        except Exception:
+            receipt = Receipt("failed", "platform_error")
+        if receipt.state == "unknown" and event["platform"] == "tencent":
+            row = self.platform.get_row(app["id"])
+            if row is not None and row["version"] == event["version"]:
+                receipt = Receipt("succeeded")
+        with closing(self._connect()) as conn:
+            current = self._get_row(conn, event["application_id"])["version"]
+        if receipt.state == "succeeded" and event["version"] != current:
+            self._finish(event_id, "superseded", None)
+        else:
+            self._finish(event_id, receipt.state, receipt.error_code)
+        return self.get_sync_event(event_id)
+
+    @staticmethod
+    def _wecom_body(conn, app, job_title, version):
+        labels = (
+            (FieldKey.SCHOOL, "学校"),
+            (FieldKey.DEGREE, "学历"),
+            (FieldKey.MAJOR, "专业"),
+            (FieldKey.DIRECTION, "求职方向"),
+            (FieldKey.CITY, "意向工作地"),
+            (FieldKey.AVAILABILITY, "到岗时间"),
+        )
+        fields = Store._get_snapshot(conn, app["id"], version)
+        lines = [f"应聘编号：{app['id']}", f"应聘岗位：{job_title}"]
+        for key, label in labels:
+            field = fields.get(key)
+            if field is not None and field.value:
+                lines.append(f"{label}：{field.value}")
+        lines.append("请在 HR 工作台处理下一步。")
+        return "\n".join(lines)
+
+    def retry_sync(self, actor_id, event_id, version):
+        actor_id = IDENTIFIER.validate_python(actor_id)
+        event_id = IDENTIFIER.validate_python(event_id)
+        with self.transaction() as conn:
+            event = self._event_row(conn, event_id)
+            app = self._get_row(conn, event["application_id"])
+            self._authorize(conn, app, actor_id, Role.HR, ())
+            if event["state"] != "failed":
+                raise Conflict("Only a failed sync event can be retried", app["version"])
+            if event["mode"] != "simulation":
+                raise Forbidden("Live delivery is not configured")
+            if event["version"] != version or event["version"] != app["version"]:
+                raise Conflict(
+                    "The sync event is not for the current application version",
+                    app["version"],
+                )
+            conn.execute(
+                "UPDATE sync_events SET state = 'pending', error_code = NULL WHERE id = ?",
+                (event_id,),
+            )
+        if self._claim_event(event_id):
+            return self._deliver(event_id)
+        return self.get_sync_event(event_id)
+
+    def simulation_view(self, actor_id, role, assigned_job_ids=()):
+        role = Role(role)
+        if role != Role.HR:
+            raise Forbidden("Only HR may read the simulation ledger")
+        with closing(self._connect()) as conn:
+            visible = {
+                job["id"] for job in self._visible_jobs(conn, actor_id, role, assigned_job_ids)
+            }
+        rows = [
+            LedgerRow(
+                application_id=row["application_id"],
+                job_title=row["job_title"],
+                stage=row["stage"],
+                owner_id=row["owner_id"],
+                updated_at=row["updated_at"],
+                remark=row["remark"],
+                version=row["version"],
+            )
+            for row in self.platform.ledger_rows()
+            if row["job_id"] in visible
+        ]
+        messages = [
+            {
+                "application_id": message["application_id"],
+                "body": message["body"],
+                "at": message["at"],
+            }
+            for message in self.platform.visible_messages(visible)
+        ]
+        return SimulationView(messages=messages, rows=rows)
+
+    def update_simulation_remark(self, actor_id, application_id, version, remark):
+        actor_id = IDENTIFIER.validate_python(actor_id)
+        application_id = IDENTIFIER.validate_python(application_id)
+        if remark is not None:
+            remark = SHORT_TEXT.validate_python(remark)
+        with closing(self._connect()) as conn:
+            app = self._get_row(conn, application_id)
+            self._authorize(conn, app, actor_id, Role.HR, ())
+        row = self.platform.get_row(application_id)
+        if row is None:
+            raise NotFound("Simulation row does not exist")
+        if row["version"] != version:
+            raise Conflict("Simulation row version has changed", app["version"])
+        row = self.platform.set_remark(application_id, remark)
+        return LedgerRow(
+            application_id=row["application_id"],
+            job_title=row["job_title"],
+            stage=row["stage"],
+            owner_id=row["owner_id"],
+            updated_at=row["updated_at"],
+            remark=row["remark"],
+            version=row["version"],
         )
 
     def get_application(self, application_id):
