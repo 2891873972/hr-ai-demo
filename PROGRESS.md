@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 9/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 10/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -397,6 +397,25 @@ header prefill: 3/3; rule examples: 4/4
 | 浏览器上传与核对 | 上传 `测试简历_02_数据分析_许知夏.pdf` 后显示姓名、学校、学历、专业、求职方向和意向工作地，字段可修改 |
 | 浏览器确认 | 按钮流程由 `test_intake.py` 覆盖；多段学历与方向提示修正后重新提取通过 |
 
+## T10 验证记录 · 2026-12-07
+
+**验证通过。** 人工流转定义在 [app/workflow.py](app/workflow.py)，接口为 `POST /api/applications/{id}/actions`，自动化用例为 [tests/test_workflow.py](tests/test_workflow.py)。
+
+- 动作按阶段分发：初筛支持 `invite`、`request_info`、`close`；测评支持 `assessment_pass`、`close`；人工初面支持技术面试官 `technical_feedback`、HR `hr_feedback`、HR 汇总后 `advance` 或 `close`；主管终面支持 `final_pass` 或 `close`。
+- 权限按服务端会话角色和岗位授权判断：HR 需当前 `job_hr_access`，面试官和主管需被分配该岗位，候选人不能执行审批动作。阶段不符返回 409，越权返回 403。
+- 每次动作在同一事务内写入阶段、版本、历史、待办、看板版本和同步事件；重复请求编号返回原结果，版本竞争只有 1 次生效。
+- `advance` 会检查自进入人工初面以来是否同时存在 `technical_feedback` 和 `hr_feedback`，缺少任意一类返回 409 且不改变阶段。
+- 终面仅主管可执行 `final_pass` 或 `close`；HR 与面试官尝试均返回 403。终面与整个流转不调用模型，账本 `ai_calls` 为 0。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_workflow.py -v` | Ran 7 tests in 5.591s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 75 tests in 17.022s · OK |
+| 并发初筛 | 2 个并发请求仅 1 个成功，另 1 个返回 409 和最新版本 |
+| 两类初面反馈 | 只登记一类时 `advance` 返回 409；两类齐全后可进入终面 |
+| 终面权限 | HR、面试官 `final_pass` 均为 403；主管通过后进入 `negotiation` |
+| 模型调用 | 全流程结束后 `ai_calls` 计数为 0 |
+
 ## 任务列表
 
 ### 开发环境与数据
@@ -450,7 +469,7 @@ header prefill: 3/3; rule examples: 4/4
 
 ### 审批、跟进与看板
 
-- [ ] **T10 实现 HR 初筛与人工面试流转**（F4、F5，依赖 T9）
+- [x] **T10 实现 HR 初筛与人工面试流转**（F4、F5，依赖 T9）
   - 改动范围为 app/workflow.py、app/main.py、app/store.py、tests/test_workflow.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_workflow.py -v`，核对下列结果。
   - 验收要求 — 推进、补资料、结束均留痕。并发初筛仅 1 次生效。两类初面反馈缺一不能推进，终面仅主管能决定，模型调用 0 次。
