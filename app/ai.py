@@ -382,7 +382,7 @@ def extract_fields(client, pages: Sequence[Page], *, application_id=None, draft_
 
 
 def generate_questions(client, issues, *, application_id=None, draft_id=None):
-    """Ask one question per pending field, skipping availability by default."""
+    """Ask one question per pending field, including availability."""
     pending = []
     seen = set()
     for issue in issues:
@@ -396,8 +396,6 @@ def generate_questions(client, issues, *, application_id=None, draft_id=None):
         if any(not isinstance(value, str) for value in issue.values):
             raise ValueError("Issue values must be text")
         seen.add(key)
-        if issue.reason == "missing" and key == FieldKey.AVAILABILITY:
-            continue
         pending.append(issue)
     if not pending:
         return []

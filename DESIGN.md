@@ -134,7 +134,7 @@
 |---|---|---|
 | 简历解析 | file: bytes，mime: string | Page[]，每页含 page: 正整数、kind: text/ocr、text: string、elapsed_ms: 非负整数 |
 | 字段提取 | pages: Page[] | 模型返回 {items: {key: FieldKey, value: Text, page: int, quote: Text}[]}。服务端逐项核对页码、片段存在且包含取值，再构造 Field[]。同一字段出现不同值时标为冲突，未提及项留空，不从学校所在地推断意向城市 |
-| 补问 | issues: {key: FieldKey, reason: missing/conflict/requested, values: Text[]}[] | 模型返回 {questions: {key: FieldKey, prompt: Text}[]}。键集合必须与待核字段一致，无重复。到岗时间未提及默认不追问，HR 可单独请求 |
+| 补问 | issues: {key: FieldKey, reason: missing/conflict/requested, values: Text[]}[] | 模型返回 {questions: {key: FieldKey, prompt: Text}[]}。键集合必须与待核字段一致，无重复。到岗时间未提及时也逐条追问，候选人可标记暂未提供；HR 仍可单独请求 |
 | 摘要 | facts: {id: ID, key: FieldKey, value: Text}[]，job_title: Text | 模型选择并排列有来源的短句，返回 {clauses: {fact_id: ID, phrasing: brief/full}[]}。程序按句式填入已确认的原值，附应聘编号、岗位和固定待办。未授权事实、漏写已确认的意向城市或重复引用均拒绝 |
 | 同步 | event_id: ID，application_id: ID，version: Version，platform: wecom/tencent，mode: live/simulation | Sync。真实与模拟模式在创建事件时固定，切换配置不重放旧消息 |
 

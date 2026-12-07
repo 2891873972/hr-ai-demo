@@ -28,7 +28,12 @@ EXTRACTED = {
         {"key": "direction", "value": "后端开发", "page": 1, "quote": "求职方向：后端开发"},
     ]
 }
-QUESTIONS = {"questions": [{"key": "city", "prompt": "简历里没有意向工作地，请补充。"}]}
+QUESTIONS = {
+    "questions": [
+        {"key": "city", "prompt": "简历里没有意向工作地，请补充。"},
+        {"key": "availability", "prompt": "简历里没有到岗时间，请补充。"},
+    ]
+}
 
 
 def fake_parser(data, mime):
@@ -113,7 +118,9 @@ class IntakeTests(unittest.TestCase):
         fields = {field["key"]: field for field in draft["fields"]}
         self.assertEqual(fields["name"]["value"], "林清禾")
         self.assertEqual(fields["city"]["state"], "missing")
-        self.assertEqual([question["key"] for question in draft["questions"]], ["city"])
+        self.assertEqual(
+            [question["key"] for question in draft["questions"]], ["city", "availability"]
+        )
         self.assertEqual(self.counts("applications"), 0)
         self.assertEqual(self.counts("sync_events"), 0)
         self.assertEqual(self.client.get("/api/applications").json(), [])
@@ -127,11 +134,24 @@ class IntakeTests(unittest.TestCase):
         city = {field["key"]: field for field in patched["fields"]}["city"]
         self.assertEqual((city["state"], city["value"]), ("confirmed", "杭州"))
         self.assertEqual(city["sources"][-1]["kind"], "answer")
-        self.assertEqual(patched["questions"], [])
+        self.assertEqual(
+            [question["key"] for question in patched["questions"]], ["availability"]
+        )
+
+        availability = self.client.patch(
+            f"/api/drafts/{draft['id']}",
+            json={
+                "version": patched["version"],
+                "answers": [{"key": "availability", "value": "一个月内"}],
+            },
+        ).json()
+        self.assertEqual(availability["questions"], [])
+        fields = {field["key"]: field for field in availability["fields"]}
+        self.assertEqual(fields["availability"]["value"], "一个月内")
 
         confirmed_response = self.client.post(
             f"/api/drafts/{draft['id']}/confirm",
-            json={"version": patched["version"]},
+            json={"version": availability["version"]},
         )
         self.assertEqual(confirmed_response.status_code, 200)
         application = confirmed_response.json()
@@ -141,7 +161,7 @@ class IntakeTests(unittest.TestCase):
 
         repeated = self.client.post(
             f"/api/drafts/{draft['id']}/confirm",
-            json={"version": patched["version"]},
+            json={"version": availability["version"]},
         )
         self.assertEqual(repeated.status_code, 200)
         self.assertEqual(repeated.json()["id"], application["id"])

@@ -191,15 +191,18 @@ class QuestionTests(AIClientCase):
         self.assertTrue(all(question.origin == "replay" for question in questions))
         self.assertTrue(all(question.prompt for question in questions))
 
-    def test_missing_availability_is_not_asked_by_default(self):
-        transport = Transport({"questions": []}, {"prompt_tokens": 10, "completion_tokens": 5})
+    def test_missing_availability_is_asked(self):
+        transport = Transport(
+            {"questions": [{"key": "availability", "prompt": "请补充到岗时间。"}]},
+            {"prompt_tokens": 10, "completion_tokens": 5},
+        )
         questions = generate_questions(
             AIClient(self.store, transport=transport),
             [Issue(FieldKey.AVAILABILITY, "missing")],
         )
 
-        self.assertEqual(questions, [])
-        self.assertEqual(transport.calls, [])
+        self.assertEqual([question.key for question in questions], [FieldKey.AVAILABILITY])
+        self.assertEqual(len(transport.calls), 1)
 
     def test_question_key_set_must_match_the_pending_fields(self):
         content, usage = replay("questions_replay.json")
