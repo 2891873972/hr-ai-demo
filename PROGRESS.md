@@ -378,7 +378,7 @@ header prefill: 3/3; rule examples: 4/4
 
 ## T9 验证记录 · 2026-12-07
 
-**验证通过，已核对本地提交 `281977f`。** 浏览器登录、上传测试简历和字段核对已由用户实际执行；确认流程由接口测试覆盖。
+**验证通过，已核对本地提交 `281977f`，补问对话在 `bd12343`。** 浏览器登录、上传测试简历和字段核对已由用户实际执行；确认流程由接口测试覆盖。
 
 - `drafts` 表保存草稿、版本、处理步骤、字段、补问、提取来源与失败代码；服务启动时把未完成的草稿标为 `interrupted`。
 - 新增 `POST /api/drafts`、`GET /api/drafts/{id}`、`PATCH /api/drafts/{id}`、`POST /api/drafts/{id}/confirm` 和 `POST /api/applications/{id}/supplement`。上传返回 202，后台串行执行读取、提取和补问；测试用同步执行器。
@@ -386,11 +386,13 @@ header prefill: 3/3; rule examples: 4/4
 - 重复确认使用按草稿固定的请求编号，返回同一应聘记录，数据库仍只有 1 条。补交沿用原应聘编号，确认后回到 `screening`。
 - 解析或模型失败时草稿进入 `error`，候选人可手工填写必填字段后确认；未填写的选填字段在确认时标为 `withheld`。
 - 静态页面为 `app/static/index.html`、`app.js`、`style.css`，提供登录、岗位选择、上传、轮询进度、字段修正和确认。
+- 补问以对话形式逐条进行：页面显示一个待核问题，候选人回答后写入对应字段，该问题从草稿移除，再显示下一个；回答仍可在下方字段表直接修改。已回答问题不会重复追问。
 
 | 项目 | 验证结果 |
 |---|---|
-| `python -B -m unittest discover -s tests -p test_intake.py -v` | Ran 7 tests in 3.125s · OK |
-| `python -B -m unittest discover -s tests -v` | Ran 67 tests in 11.486s · OK |
+| `python -B -m unittest discover -s tests -p test_intake.py -v` | Ran 8 tests in 3.312s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 68 tests in 11.319s · OK |
+| 补问对话 | 两条待核问题先答城市，返回结果只剩学校问题，已回答城市写入字段 |
 | 浏览器登录 | 页面 200，`candidate-01` 登录成功，上传面板和岗位下拉框可见，含“后端开发” |
 | 浏览器上传与核对 | 上传 `测试简历_02_数据分析_许知夏.pdf` 后显示姓名、学校、学历、专业、求职方向和意向工作地，字段可修改 |
 | 浏览器确认 | 按钮流程由 `test_intake.py` 覆盖；多段学历与方向提示修正后重新提取通过 |
