@@ -164,7 +164,8 @@ _TRANSITIONS = {
     ),
     (Stage.ASSESSMENT, "close"): Transition(frozenset({Role.HR}), Stage.CLOSED, None, None),
     (Stage.FIRST_INTERVIEW, "technical_feedback"): Transition(
-        frozenset({Role.INTERVIEWER}), Stage.FIRST_INTERVIEW, "等待人工初面反馈", "first_interview"
+        frozenset({Role.INTERVIEWER, Role.HR}), Stage.FIRST_INTERVIEW,
+        "等待人工初面反馈", "first_interview"
     ),
     (Stage.FIRST_INTERVIEW, "hr_feedback"): Transition(
         frozenset({Role.HR}), Stage.FIRST_INTERVIEW, "等待人工初面反馈", "first_interview"
@@ -175,10 +176,10 @@ _TRANSITIONS = {
     ),
     (Stage.FIRST_INTERVIEW, "close"): Transition(frozenset({Role.HR}), Stage.CLOSED, None, None),
     (Stage.FINAL_INTERVIEW, "final_pass"): Transition(
-        frozenset({Role.MANAGER}), Stage.NEGOTIATION, "等待谈薪确认", "negotiation"
+        frozenset({Role.MANAGER, Role.HR}), Stage.NEGOTIATION, "等待谈薪确认", "negotiation"
     ),
     (Stage.FINAL_INTERVIEW, "close"): Transition(
-        frozenset({Role.MANAGER}), Stage.CLOSED, None, None
+        frozenset({Role.MANAGER, Role.HR}), Stage.CLOSED, None, None
     ),
     (Stage.NEGOTIATION, "issue"): Transition(
         frozenset({Role.HR}), Stage.OFFER_PENDING, "等待候选人回复 Offer", None

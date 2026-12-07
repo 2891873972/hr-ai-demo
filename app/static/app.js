@@ -443,8 +443,8 @@ function availableActions(stage, role) {
     actions.push("assessment_pass", "close");
   } else if (stage === "first_interview") {
     if (role === "interviewer") actions.push("technical_feedback");
-    if (role === "hr") actions.push("hr_feedback", "advance", "close");
-  } else if (stage === "final_interview" && role === "manager") {
+    if (role === "hr") actions.push("technical_feedback", "hr_feedback", "advance", "close");
+  } else if (stage === "final_interview" && (role === "manager" || role === "hr")) {
     actions.push("final_pass", "close");
   } else if (stage === "negotiation" && role === "hr") {
     actions.push("issue", "close");

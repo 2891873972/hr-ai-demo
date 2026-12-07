@@ -219,30 +219,32 @@ class WorkflowTests(unittest.TestCase):
                 application = self.act(hr, application, action="advance")
                 self.assertEqual(application.stage.value, "final_interview")
 
-    def test_only_a_manager_can_finish_the_final_interview(self):
+    def test_hr_can_finish_the_final_interview(self):
         application = self.reach_final_interview("candidate-01")
         hr = self.login("hr-1")
         interviewer = self.login("interviewer-1")
         manager = self.login("manager-1")
 
         self.assertEqual(
-            self.post(hr, application, action="final_pass", note="HR 代填").status_code, 403
-        )
-        self.assertEqual(
             self.post(interviewer, application, action="final_pass", note="面试官代填").status_code,
             403,
         )
-        passed = self.act(manager, application, action="final_pass", note="主管通过")
+        passed = self.act(hr, application, action="final_pass", note="HR 登记终面通过")
         self.assertEqual(passed.stage.value, "negotiation")
 
         closing = self.reach_final_interview("candidate-02")
         self.assertEqual(
-            self.post(hr, closing, action="close", note="HR 结束").status_code, 403
-        )
-        self.assertEqual(
-            self.post(manager, closing, action="close", note="主管结束").status_code, 200
+            self.post(hr, closing, action="close", note="HR 结束").status_code, 200
         )
         self.assertEqual(self.store.get_application(closing.id).stage.value, "closed")
+
+        closed_by_manager = self.reach_final_interview("candidate-03")
+        self.assertEqual(
+            self.post(manager, closed_by_manager, action="close", note="主管结束").status_code, 200
+        )
+        self.assertEqual(
+            self.store.get_application(closed_by_manager.id).stage.value, "closed"
+        )
 
         unassigned = self.make_application("candidate-03", "frontend")
         self.assertEqual(
@@ -269,12 +271,8 @@ class WorkflowTests(unittest.TestCase):
             409,
         )
         application = self.act(hr, application, action="assessment_pass", note="测评通过")
-        self.assertEqual(
-            self.post(hr, application, action="technical_feedback", note="HR 代填").status_code,
-            403,
-        )
         feedback = self.act(
-            interviewer, application, action="technical_feedback", note="技术面通过"
+            hr, application, action="technical_feedback", note="HR 登记技术面通过"
         )
         self.assertEqual(feedback.stage.value, "first_interview")
 
