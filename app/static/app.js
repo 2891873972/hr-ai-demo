@@ -60,6 +60,14 @@ const ACTION_LABELS = {
   extend: "延期",
 };
 const OFFER_STATUS = { pending: "待回复", accepted: "已接受", declined: "已拒绝" };
+const STAGE_STEPS = [
+  ["screening", "初筛"],
+  ["assessment", "测评"],
+  ["first_interview", "人工初面"],
+  ["final_interview", "主管终面"],
+  ["negotiation", "谈薪"],
+  ["offer_pending", "Offer"],
+];
 const SYNC_STATES = {
   pending: "待发送", sending: "发送中", succeeded: "成功", failed: "失败",
   unknown: "回执不明", superseded: "已作废",
@@ -404,6 +412,8 @@ function renderDetail() {
     `${jobTitle(application.job_id)} · ${stageLabel(application.stage)} · 负责人 ${application.owner_id}` +
     ` · 版本 ${application.version} · 更新 ${formatTime(application.updated_at)}${offerText}`;
 
+  renderProgress(application.stage);
+
   const summary = detail.summary_state === "ready" ? detail.summary : null;
   $("detail-ai").hidden = !summary;
   $("detail-ai-text").textContent = summary || "";
@@ -433,6 +443,33 @@ function renderDetail() {
     </tr>`).join("");
 
   renderActions();
+}
+
+function renderProgress(stage) {
+  if (stage === "supplement") {
+    const rest = STAGE_STEPS.slice(1).map(([, label]) => `<span class="step">${label}</span>`);
+    $("detail-progress").innerHTML = [
+      '<span class="step done">初筛</span>',
+      '<span class="step current">待补充资料</span>',
+      ...rest,
+    ].join('<span class="arrow">›</span>');
+    return;
+  }
+  const index = STAGE_STEPS.findIndex(([key]) => key === stage);
+  const terminal = { accepted: "已接受", declined: "已拒绝", closed: "已结束" }[stage] || "";
+  const parts = STAGE_STEPS.map(([, label], position) => {
+    if (terminal === "已接受" || position < index) {
+      return `<span class="step done">${label}</span>`;
+    }
+    if (position === index) {
+      return `<span class="step current">${label}</span>`;
+    }
+    return `<span class="step">${label}</span>`;
+  });
+  if (terminal) {
+    parts.push(`<span class="step terminal">${terminal}</span>`);
+  }
+  $("detail-progress").innerHTML = parts.join('<span class="arrow">›</span>');
 }
 
 function availableActions(stage, role) {
