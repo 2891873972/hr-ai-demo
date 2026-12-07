@@ -1,0 +1,15 @@
+{
+  "replay": true,
+  "usage": {
+    "prompt_tokens": 600,
+    "completion_tokens": 90
+  },
+  "content": {
+    "questions": [
+      {"key": "school", "prompt": "简历里没有找到学校名称，请补充最高学历所在学校。"},
+      {"key": "degree", "prompt": "简历里没有找到最高学历，请补充。"},
+      {"key": "major", "prompt": "简历里没有找到专业名称，请补充。"},
+      {"key": "city", "prompt": "意向城市同时写了苏州和南京，请确认一个。"}
+    ]
+  }
+}

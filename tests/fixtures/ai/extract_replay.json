@@ -1,0 +1,18 @@
+{
+  "replay": true,
+  "usage": {
+    "prompt_tokens": 1200,
+    "completion_tokens": 180
+  },
+  "content": {
+    "items": [
+      {"key": "name", "value": "林清禾", "page": 1, "quote": "姓名：林清禾"},
+      {"key": "school", "value": "青岚理工学院", "page": 1, "quote": "学校：青岚理工学院"},
+      {"key": "degree", "value": "本科", "page": 1, "quote": "学历：本科"},
+      {"key": "major", "value": "计算机科学与技术", "page": 1, "quote": "专业：计算机科学与技术"},
+      {"key": "direction", "value": "后端开发", "page": 1, "quote": "求职方向：后端开发"},
+      {"key": "city", "value": "杭州", "page": 2, "quote": "期望工作地：杭州"},
+      {"key": "availability", "value": "一个月内", "page": 2, "quote": "到岗时间：一个月内"}
+    ]
+  }
+}

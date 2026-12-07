@@ -1,0 +1,16 @@
+{
+  "replay": true,
+  "usage": {
+    "prompt_tokens": 800,
+    "completion_tokens": 120
+  },
+  "content": {
+    "clauses": [
+      {"fact_id": "f1", "phrasing": "brief"},
+      {"fact_id": "f2", "phrasing": "full"},
+      {"fact_id": "f3", "phrasing": "brief"},
+      {"fact_id": "f4", "phrasing": "brief"},
+      {"fact_id": "f5", "phrasing": "brief"}
+    ]
+  }
+}
