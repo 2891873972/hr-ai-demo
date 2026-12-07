@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 12/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 13/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -455,6 +455,30 @@ header prefill: 3/3; rule examples: 4/4
 | 平台失败 | 阶段仍为 `assessment`，同步事件为 `failed`，重试成功后恢复 |
 | 旧版本 | 旧事件为 `superseded`，重试旧版本返回 409 |
 
+## T13 验证记录 · 2026-12-07
+
+**验证通过。** 工作台页面在 [app/static/](app/static/)，看板接口在 [app/main.py](app/main.py)，数据汇总在 [app/store.py](app/store.py) 的 `dashboard`，自动化用例为 [tests/test_dashboard.py](tests/test_dashboard.py)。
+
+- 页面按角色分支：候选人保留建档页；HR、面试官和主管进入工作台，显示授权岗位的应聘记录、详情、历史、外部同步状态和按阶段生成的操作。
+- HR 额外显示看板与模拟台账。看板包含岗位阶段分布、待办、Offer 批次统计和“模拟”标识；台账可编辑独立备注并显示模拟群消息。
+- 操作覆盖邀请、要求补充、结束、测评通过、两类初面反馈、推进终面、终面通过、Offer 发出/接受/拒绝/延期；写请求携带 `Idempotency-Key`。
+- `GET /api/dashboard` 支持 `job_id`、`batch`、`since`。筛选不变且版本未变返回 204；跨岗位 403，岗位不存在 404，非 HR 403。看板数据来自已提交的本地事务。
+- 页面每秒轮询：HR 使用 `since=revision`，其他角色轮询应聘列表；版本变化后自动刷新列表、详情、看板和台账。
+- 启动时补发遗留的待同步事件，修复进程重启后模拟台账为空的问题。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_dashboard.py -v` | Ran 3 tests in 1.728s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 88 tests in 28.318s · OK |
+| 双会话 5 次变更 | 一方连续 5 次合法变更，另一方带 `since` 轮询 5/5 均在 3 秒内取得新版本 |
+| 浏览器登录 | `hr-1` 登录成功，显示“HR · hr-1”，工作台与看板可见 |
+| 应聘记录 | 4 条，含初筛、待补充、测评、Offer 待回复 |
+| 岗位阶段分布 | 后端开发：初筛 1、待补充 1、测评 1、Offer 待回复 1 |
+| 待办 | 3 条（初筛、测评、待补充），负责人分别为 hr-1、hr-1、candidate-02 |
+| Offer 统计 | 批次 2026-12-07：发出 1、接受 0、拒绝 0、待回复 1、逾期 0、接受率 0% |
+| 模拟标识 | 页头“模拟数据”，看板和台账“模拟”标记均可见 |
+| 模拟群与台账 | 1 条群消息（含岗位、学校，不含姓名），4 行台账，备注列可编辑 |
+
 ## 任务列表
 
 ### 开发环境与数据
@@ -523,7 +547,7 @@ header prefill: 3/3; rule examples: 4/4
   - 验证时运行 `python -m unittest discover -s tests -p test_sync.py -v`，核对下列结果。
   - 验收要求 — 用模拟平台回执检查 Webhook 和智能表格请求。新增再更新只有 1 行，HR 备注不变，回执不明不盲目重发，旧版本停止投递，平台失败不撤销本地决定。真实外发 0 次。
 
-- [ ] **T13 完成 HR 工作台与看板**（F4–F7，依赖 T10、T11、T12）
+- [x] **T13 完成 HR 工作台与看板**（F4–F7，依赖 T10、T11、T12）
   - 改动范围为 app/static/、app/main.py、tests/test_dashboard.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_dashboard.py -v`，核对下列结果。
   - 验收要求 — 打开两个可见窗口，连续做 5 次合法变更。保存至第二窗口呈现的 5 次耗时各 ≤3 秒。核对岗位分布、待办、Offer 和模拟标识，逐项记录读数。
