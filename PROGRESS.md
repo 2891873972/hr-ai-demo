@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 11/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 12/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -434,6 +434,27 @@ header prefill: 3/3; rule examples: 4/4
 | 延期 | 待回复保持 2、逾期降为 0，旧逾期待办关闭，批次仍为 `2026-12-07` |
 | 空批次 | 发出数为 0，接受率为 `null` |
 
+## T12 验证记录 · 2026-12-07
+
+**验证通过。** 平台模拟与台账在 [app/integrations.py](app/integrations.py) 和 [app/store.py](app/store.py)，自动化用例为 [tests/test_sync.py](tests/test_sync.py)。
+
+- 新增内存模拟平台，分别记录企微消息和腾讯文档台账，不引入网络请求。可用脚本预设成功、失败或回执不明。
+- 候选人确认版本可排队一次模拟群推送；消息只含应聘编号、岗位、学校、学历、专业、方向、城市和到岗时间，不含姓名。
+- 腾讯台账按应聘编号只保留 1 行。首次投递新增，后续版本更新同一行；更新载荷不含 HR 备注，备注保持不变。写前核对版本，旧事件标为 `superseded`，不再投递。
+- 投递前先领取事件并置为 `sending`，避免重复发送。回执不明标为 `unknown` 且不自动重发；腾讯文档会先回读，能对上版本才改为成功。失败事件可由 HR 重试，重试要求当前版本。
+- 平台失败只更新同步状态，不撤销已提交的本地阶段决定。真实外发为 0，事件模式固定为 `simulation`。
+- 新增 `GET /api/simulation`、`PATCH /api/simulation/rows/{id}` 和 `POST /api/sync/{id}/retry`；群推送自动触发留给 T13 工作台接线。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_sync.py -v` | Ran 5 tests in 2.087s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 85 tests in 22.000s · OK |
+| Webhook | 模拟成功 1 条消息，含岗位与学校，不含姓名 |
+| 台账新增再更新 | 始终 1 行，阶段和版本更新，HR 备注保持“重点候选人” |
+| 回执不明 | 状态 `unknown`，再次刷新不增加平台调用，重试返回 409 |
+| 平台失败 | 阶段仍为 `assessment`，同步事件为 `failed`，重试成功后恢复 |
+| 旧版本 | 旧事件为 `superseded`，重试旧版本返回 409 |
+
 ## 任务列表
 
 ### 开发环境与数据
@@ -497,7 +518,7 @@ header prefill: 3/3; rule examples: 4/4
   - 验证时运行 `python -m unittest discover -s tests -p test_offer.py -v`，核对下列结果。
   - 验收要求 — 固定测试时钟，同批 4 份模拟 Offer 为接受 1、拒绝 1、待回复 2，含逾期 1，接受率 25%。检查 3 次只有 1 项逾期待办，延期关闭旧待办。空批次显示暂无数据。
 
-- [ ] **T12 实现平台适配与模拟台账**（F4、F6，依赖 T9、T10）
+- [x] **T12 实现平台适配与模拟台账**（F4、F6，依赖 T9、T10）
   - 改动范围为 app/integrations.py、app/store.py、app/main.py、tests/test_sync.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_sync.py -v`，核对下列结果。
   - 验收要求 — 用模拟平台回执检查 Webhook 和智能表格请求。新增再更新只有 1 行，HR 备注不变，回执不明不盲目重发，旧版本停止投递，平台失败不撤销本地决定。真实外发 0 次。
