@@ -6,8 +6,8 @@ from hashlib import sha256, scrypt
 from hmac import compare_digest
 from pathlib import Path
 from secrets import token_bytes, token_urlsafe
-from threading import Lock
-from time import monotonic
+from threading import Lock, Thread
+from time import monotonic, sleep
 from typing import Annotated
 from uuid import UUID
 
@@ -31,7 +31,15 @@ from .contracts import (
     Version,
 )
 from .resume import MAX_FILE_BYTES, ResumeParseError, parse_resume
-from .store import ApplicationExists, Conflict, DraftNotReady, Forbidden, NotFound, Store
+from .store import (
+    ApplicationExists,
+    Conflict,
+    DraftNotReady,
+    Forbidden,
+    InvalidDeadline,
+    NotFound,
+    Store,
+)
 from .workflow import WorkflowAction
 
 
@@ -205,13 +213,25 @@ def create_app(
     draft_executor=None,
 ):
     sessions = Sessions(demo_passwords(passwords))
-    if store is None:
+    owned_store = store is None
+    if owned_store:
         data_dir = Path(__file__).resolve().parents[1] / "data"
         data_dir.mkdir(exist_ok=True)
         store = Store(data_dir / "demo.db")
         for job in DEMO_JOBS:
             store.create_job(*job, if_missing=True)
         store.fail_unfinished_drafts()
+    store.check_offer_deadlines()
+    if owned_store:
+        def check_deadlines():
+            while True:
+                sleep(30)
+                try:
+                    store.check_offer_deadlines()
+                except Exception:
+                    pass
+
+        Thread(target=check_deadlines, daemon=True).start()
     if ai_client is _AUTO:
         try:
             ai_client = AIClient(store)
@@ -309,6 +329,10 @@ def create_app(
     async def draft_not_ready(_request, error):
         keys = "、".join(key.value for key in error.keys)
         return error_response(422, "draft_incomplete", f"请先补全必填字段：{keys}")
+
+    @app.exception_handler(InvalidDeadline)
+    async def invalid_deadline(_request, error):
+        return error_response(422, "invalid_deadline", str(error))
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_request, error):

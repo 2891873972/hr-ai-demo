@@ -16,6 +16,7 @@ from .contracts import (
     Field,
     FieldKey,
     History,
+    Offer,
     Question,
     Role,
     Source,
@@ -23,7 +24,13 @@ from .contracts import (
     Text,
     Version,
 )
-from .workflow import WORKFLOW_ACTION, feedback_complete, transition
+from .workflow import (
+    WORKFLOW_ACTION,
+    beijing_batch,
+    feedback_complete,
+    summarize_offers,
+    transition,
+)
 
 
 PROFILE_KEYS = {FieldKey.NAME, FieldKey.SCHOOL, FieldKey.DEGREE, FieldKey.MAJOR}
@@ -51,6 +58,10 @@ class Conflict(Exception):
 
 
 class BudgetExceeded(RuntimeError):
+    pass
+
+
+class InvalidDeadline(ValueError):
     pass
 
 
@@ -335,10 +346,50 @@ class Store:
                     "Both interview feedbacks are required before advancing", row["version"]
                 )
 
+            now = datetime.fromisoformat(utc_now())
+            offer_json = row["offer_json"]
+            if command.action == "issue":
+                if command.deadline <= now:
+                    raise InvalidDeadline("Offer deadline must be in the future")
+                offer_json = Offer(
+                    batch=beijing_batch(now),
+                    sent_at=now,
+                    deadline=command.deadline,
+                    status="pending",
+                    answered_at=None,
+                    simulated=True,
+                ).model_dump_json()
+            elif command.action == "extend":
+                offered = Offer.model_validate_json(offer_json) if offer_json else None
+                if offered is None or offered.status != "pending":
+                    raise Conflict("There is no pending offer to extend", row["version"])
+                if command.deadline <= offered.deadline:
+                    raise InvalidDeadline("An extension must move the deadline later")
+                if command.deadline <= now:
+                    raise InvalidDeadline("An extension must be later than now")
+                offer_json = offered.model_copy(
+                    update={"deadline": command.deadline}
+                ).model_dump_json()
+            elif command.action in ("accept", "decline"):
+                offered = Offer.model_validate_json(offer_json) if offer_json else None
+                if offered is None or offered.status != "pending":
+                    raise Conflict("There is no pending offer to answer", row["version"])
+                offer_json = offered.model_copy(
+                    update={
+                        "status": {"accept": "accepted", "decline": "declined"}[command.action],
+                        "answered_at": now,
+                    }
+                ).model_dump_json()
+
             keys = getattr(command, "keys", ())
             version = row["version"] + 1
-            at = utc_now()
+            at = now.isoformat()
             self._update_stage(conn, application_id, rule.to, version, rule.next_action, at)
+            if offer_json != row["offer_json"]:
+                conn.execute(
+                    "UPDATE applications SET offer_json = ? WHERE id = ?",
+                    (offer_json, application_id),
+                )
             if rule.todo_kind is None:
                 todo = None
             else:
@@ -369,6 +420,71 @@ class Store:
                 raise Forbidden("The user is not assigned to this job")
         else:
             raise Forbidden("The role cannot act on applications")
+
+    def check_offer_deadlines(self, now=None):
+        """Create one overdue todo per pending offer whose deadline has passed."""
+        moment = datetime.fromisoformat(now) if now else datetime.fromisoformat(utc_now())
+        created = 0
+        with self.transaction() as conn:
+            rows = conn.execute(
+                """SELECT id, owner_id, offer_json FROM applications
+                   WHERE stage = ? AND offer_json IS NOT NULL""",
+                (Stage.OFFER_PENDING,),
+            ).fetchall()
+            for row in rows:
+                offer = Offer.model_validate_json(row["offer_json"])
+                if offer.status != "pending" or offer.deadline > moment:
+                    continue
+                created += conn.execute(
+                    """INSERT INTO todos (application_id, kind, owner_id, due_at)
+                       VALUES (?, 'offer_overdue', ?, ?)
+                       ON CONFLICT (application_id, kind) DO NOTHING""",
+                    (row["id"], row["owner_id"], offer.deadline.isoformat()),
+                ).rowcount
+            if created:
+                conn.execute(
+                    "UPDATE dashboard_state SET revision = revision + 1 WHERE id = 1"
+                )
+        return created
+
+    def offer_statistics(self, actor_id, role, assigned_job_ids=(), *, batch=None, now=None):
+        """Aggregate visible simulated offers by their Beijing send-date batch."""
+        role = Role(role)
+        if role != Role.HR:
+            raise Forbidden("Only HR may read offer statistics")
+        if batch is not None:
+            batch = IDENTIFIER.validate_python(batch)
+        moment = datetime.fromisoformat(now) if now else datetime.fromisoformat(utc_now())
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN")
+            visible = {
+                job["id"] for job in self._visible_jobs(conn, actor_id, role, assigned_job_ids)
+            }
+            if visible:
+                markers = ", ".join("?" for _ in visible)
+                rows = conn.execute(
+                    f"""SELECT offer_json FROM applications
+                        WHERE job_id IN ({markers}) AND offer_json IS NOT NULL""",
+                    tuple(visible),
+                ).fetchall()
+            else:
+                rows = []
+            offers = [Offer.model_validate_json(row["offer_json"]) for row in rows]
+        if batch is not None:
+            offers = [offer for offer in offers if offer.batch == batch]
+            if not offers:
+                return [
+                    {
+                        "batch": batch,
+                        "sent": 0,
+                        "accepted": 0,
+                        "declined": 0,
+                        "pending": 0,
+                        "overdue": 0,
+                        "rate": None,
+                    }
+                ]
+        return summarize_offers(offers, moment)
 
     @staticmethod
     def _update_stage(conn, application_id, stage, version, next_action, at):
