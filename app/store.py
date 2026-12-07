@@ -25,6 +25,7 @@ from .contracts import (
 
 
 PROFILE_KEYS = {FieldKey.NAME, FieldKey.SCHOOL, FieldKey.DEGREE, FieldKey.MAJOR}
+REVIEW_FIELDS = {FieldKey.SCHOOL, FieldKey.DEGREE, FieldKey.MAJOR, FieldKey.DIRECTION}
 SCREENING_TRANSITIONS = {
     "invite": (Stage.ASSESSMENT, "等待测评结果", "assessment"),
     "request_info": (Stage.SUPPLEMENT, "等待候选人补充资料", "supplement"),
@@ -121,17 +122,18 @@ class Store:
                 conn.rollback()
                 raise
 
-    def create_job(self, job_id, title, owner_id, *, hr_ids=()):
+    def create_job(self, job_id, title, owner_id, *, hr_ids=(), if_missing=False):
         """Provision a demo job and its initial HR grants."""
         job_id = IDENTIFIER.validate_python(job_id)
         title = SHORT_TEXT.validate_python(title)
         owner_id = IDENTIFIER.validate_python(owner_id)
         authorized = {IDENTIFIER.validate_python(user_id) for user_id in hr_ids} | {owner_id}
         with self.transaction() as conn:
-            conn.execute(
-                "INSERT INTO jobs (id, title, owner_id) VALUES (?, ?, ?)",
-                (job_id, title, owner_id),
-            )
+            sql = "INSERT INTO jobs (id, title, owner_id) VALUES (?, ?, ?)"
+            if if_missing:
+                sql += " ON CONFLICT (id) DO NOTHING"
+            if conn.execute(sql, (job_id, title, owner_id)).rowcount == 0:
+                return
             conn.executemany(
                 "INSERT INTO job_hr_access (job_id, user_id) VALUES (?, ?)",
                 [(job_id, user_id) for user_id in sorted(authorized)],
@@ -359,9 +361,118 @@ class Store:
     def get_history(self, application_id):
         with closing(self._connect()) as conn:
             self._get_row(conn, application_id)
+            return self._history(conn, application_id)
+
+    @staticmethod
+    def _history(conn, application_id):
+        rows = conn.execute(
+            """SELECT actor_id, role, action, from_stage AS "from", to_stage AS "to", at, note
+               FROM application_history WHERE application_id = ? ORDER BY version""",
+            (application_id,),
+        )
+        return [History.model_validate(dict(row)) for row in rows]
+
+    @staticmethod
+    def _visible_jobs(conn, actor_id, role, assigned_job_ids):
+        if role == Role.CANDIDATE:
+            rows = conn.execute("SELECT id, title FROM jobs ORDER BY id")
+        elif role == Role.HR:
             rows = conn.execute(
-                """SELECT actor_id, role, action, from_stage AS "from", to_stage AS "to", at, note
-                   FROM application_history WHERE application_id = ? ORDER BY version""",
-                (application_id,),
+                """SELECT jobs.id, jobs.title FROM jobs
+                   JOIN job_hr_access ON job_hr_access.job_id = jobs.id
+                   WHERE job_hr_access.user_id = ? ORDER BY jobs.id""",
+                (actor_id,),
             )
-            return [History.model_validate(dict(row)) for row in rows]
+        elif role in (Role.INTERVIEWER, Role.MANAGER):
+            if not assigned_job_ids:
+                return []
+            markers = ", ".join("?" for _ in assigned_job_ids)
+            rows = conn.execute(
+                f"SELECT id, title FROM jobs WHERE id IN ({markers}) ORDER BY id",
+                tuple(assigned_job_ids),
+            )
+        else:
+            raise Forbidden("Role cannot access jobs")
+        return [dict(row) for row in rows]
+
+    def list_jobs(self, actor_id, role, assigned_job_ids=()):
+        with closing(self._connect()) as conn:
+            return self._visible_jobs(conn, actor_id, role, assigned_job_ids)
+
+    def list_applications(self, actor_id, role, assigned_job_ids=(), job_id=None):
+        with closing(self._connect()) as conn:
+            # The access check and the list read share one SQLite snapshot.
+            conn.execute("BEGIN")
+            visible = {job["id"] for job in self._visible_jobs(conn, actor_id, role, assigned_job_ids)}
+            if job_id is not None:
+                if not conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone():
+                    raise NotFound("Job does not exist")
+                if job_id not in visible:
+                    raise Forbidden("The user has no access to this job")
+                visible = {job_id}
+
+            if not visible:
+                return []
+            markers = ", ".join("?" for _ in visible)
+            sql = f"SELECT * FROM applications WHERE job_id IN ({markers})"
+            params = list(visible)
+            if role == Role.CANDIDATE:
+                sql += " AND candidate_id = ?"
+                params.append(actor_id)
+            rows = conn.execute(sql + " ORDER BY updated_at DESC, id", params)
+            return [self._visible_application(row, role) for row in rows]
+
+    @staticmethod
+    def _visible_application(row, role):
+        application = application_from_row(row)
+        if role in (Role.INTERVIEWER, Role.MANAGER):
+            return application.model_copy(update={"offer": None})
+        return application
+
+    def get_application_detail(self, application_id, actor_id, role, assigned_job_ids=()):
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN")
+            row = self._get_row(conn, application_id)
+            if role == Role.CANDIDATE:
+                permitted = row["candidate_id"] == actor_id
+            else:
+                permitted = any(
+                    job["id"] == row["job_id"]
+                    for job in self._visible_jobs(conn, actor_id, role, assigned_job_ids)
+                )
+            if not permitted:
+                raise Forbidden("The user has no access to this application")
+
+            fields = list(self._get_snapshot(conn, application_id, row["version"]).values())
+            history = self._history(conn, application_id)
+            sync = []
+            if role == Role.HR:
+                sync = [dict(event) for event in conn.execute(
+                    """SELECT id, platform, mode, state, attempted_at, error_code
+                       FROM sync_events WHERE application_id = ? ORDER BY version, platform""",
+                    (application_id,),
+                )]
+            elif role == Role.CANDIDATE:
+                history = [
+                    item for item in history if item.actor_id == actor_id and item.role == Role.CANDIDATE
+                ]
+            else:
+                fields = [
+                    field.model_copy(update={
+                        "sources": [
+                            source.model_copy(update={"quote": source.value})
+                            for source in field.sources if source.value == field.value
+                        ],
+                    })
+                    for field in fields if field.key in REVIEW_FIELDS and field.value is not None
+                ]
+                history = []
+            return {
+                "application": self._visible_application(row, role),
+                "fields": fields,
+                "history": [item.model_dump(by_alias=True) for item in history],
+                "summary": None,
+                "summary_origin": None,
+                "summary_state": "pending",
+                "sync": sync,
+            }

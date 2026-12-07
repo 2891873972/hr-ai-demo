@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已核对 2/18 项提交。T3 的三份主测试简历和对照答案已由用户确认，主测试改动待本地提交。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 4/18 项。T5 测试通过，待本地提交。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -280,7 +280,7 @@ header prefill: 3/3; rule examples: 4/4
 
 三份均核对姓名、完整求职方向、最高学历及同一段教育经历中的学校和专业，并核对页首城市，共 18 个标注值。页首城市供预填，确认状态由候选人操作决定。上述 12 月 5 日的数字保留为当时的对照记录。
 
-2026-12-07 用户确认三份简历的对照答案，同意继续开发。主测试改动待本地提交。
+2026-12-07 用户确认三份简历的对照答案。更新主测试的本地提交为 `f307fd1`，已核对提交的 5 个文件。主样例原件和对照答案留在 Git 忽略目录 `data/incoming_resumes/`。
 
 | 本次离线验证 | 结果 |
 |---|---|
@@ -288,6 +288,35 @@ header prefill: 3/3; rule examples: 4/4
 | `python -B -m unittest discover -s tests -v` | Ran 9 tests in 0.104s · OK |
 
 本次通过的是原件和标注核对。识别模块的输出准确率、CPU OCR 路由、候选人确认及真实模型效果由后续任务验证。
+
+## T4 验证记录 · 2026-12-07
+
+数据契约、SQLite 表结构、存储事务及测试已通过验证。本地提交为 `e962382`，已核对提交包含 `app/contracts.py`、`app/schema.sql`、`app/store.py`、`tests/test_store.py`。
+
+| 项目 | 验证结果 |
+|---|---|
+| 同人两岗与同名两人 | 同一候选人为 1 份档案、2 条独立应聘。两位同名候选人有 2 份档案 |
+| 版本与重复请求 | 同版本并发操作只有 1 次生效。重复请求返回原结果，补充资料后旧快照仍可读取 |
+| 事务回滚 | 最后一条写入报错时，本次操作涉及的档案、应聘、历史、待办、看板版本和同步事件均回滚 |
+| `python -B -m unittest discover -s tests -p test_store.py -v` | Ran 9 tests · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 18 tests · OK |
+
+本次在临时 SQLite 数据库验证存储层。角色会话和岗位授权接口由 T5 验证。
+
+## T5 验证记录 · 2026-12-07
+
+**接口测试通过，待本地提交。** 服务端根据会话识别候选人、HR、面试官和主管。候选人只能读取自己的应聘记录，HR 的岗位权限每次从数据库核对，面试官和主管按预设岗位读取必要字段。退出、切换账号和会话到期后，旧会话均失效。
+
+演示口令通过进程环境变量 `HR_AI_DEMO_PASSWORDS` 提供，值为账号到口令的 JSON 对象。四类演示账号分别可用 `candidate-01`、`hr-1`、`interviewer-1`、`manager-1`。会话在本服务进程内有效。运行 `python -m app.main` 时，服务监听 `127.0.0.1:8000`。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_auth.py -v` | Ran 10 tests in 5.265s · OK |
+| `python -B -m unittest discover -s tests -v` | Ran 28 tests in 5.882s · OK |
+| 接口权限 | 四类角色登录成功。未登录返回 401，越权返回 403。撤销岗位授权后，已登录的 HR 随即失去该岗位权限 |
+| 会话与写操作 | 退出后旧 Cookie 返回 401。跨源写请求返回 403。授权 HR 重复提交同一请求只写入一次 |
+
+本次验证使用 FastAPI 测试客户端和临时 SQLite 数据库，未验收浏览器页面。
 
 ## 任务列表
 
@@ -303,12 +332,12 @@ header prefill: 3/3; rule examples: 4/4
   - 验证时先确认依赖版本，再按清单安装。运行 `python -m pip check` 和 `python -c "import paddle, paddleocr, pypdfium2, fastapi; print(paddle.is_compiled_with_cuda())"`，检查检测、识别模型文件。
   - 验收要求 — 依赖检查输出 `No broken requirements found.`，CUDA 检查输出 `False`，两套模型均可读取。既有 paddle 环境保持不变。
 
-- [ ] **T3 固定样例和答案**（F1、F2，依赖 T2）
+- [x] **T3 固定样例和答案**（F1、F2，依赖 T2）
   - 改动范围为 data/incoming_resumes/ 的本地主样例和答案、tests/fixtures/、tests/test_fixtures.py、tests/test_edge_fixtures.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_fixtures.py -v`，核对下列结果。
   - 验收要求 — 对三份主测试文字 PDF 逐份复核 6 个字段并固定摘要值；专项样例覆盖扫描 PDF、PNG、3 个缺项和 1 个城市冲突。后续识别不能读取标准答案。
 
-- [ ] **T4 实现数据契约、版本与事务**（F3、F4，依赖 T2）
+- [x] **T4 实现数据契约、版本与事务**（F3、F4，依赖 T2）
   - 改动范围为 app/contracts.py、app/schema.sql、app/store.py、tests/test_store.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_store.py -v`，核对下列结果。
   - 验收要求 — 同人两岗为 1 份档案、2 条应聘。同名不同人不合并。两次竞争写入仅 1 次生效，旧快照不变，事务失败无残留记录。
