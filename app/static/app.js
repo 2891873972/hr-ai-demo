@@ -84,8 +84,8 @@ const $ = (id) => document.getElementById(id);
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });
   if (response.status === 204) return null;
   const body = await response.json().catch(() => ({}));
