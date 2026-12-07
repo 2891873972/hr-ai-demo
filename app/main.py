@@ -32,7 +32,7 @@ from .contracts import (
     Version,
 )
 from .resume import MAX_FILE_BYTES, ResumeParseError, parse_resume
-from .store import Conflict, DraftNotReady, Forbidden, NotFound, Store
+from .store import ApplicationExists, Conflict, DraftNotReady, Forbidden, NotFound, Store
 
 
 COOKIE = "hr_ai_session"
@@ -296,6 +296,10 @@ def create_app(
     @app.exception_handler(Forbidden)
     async def insufficient_access(_request, _error):
         return error_response(403, "forbidden", "无权访问此岗位或应聘记录")
+
+    @app.exception_handler(ApplicationExists)
+    async def application_exists(_request, error):
+        return error_response(409, "application_exists", str(error), error.latest_version)
 
     @app.exception_handler(Conflict)
     async def write_conflict(_request, error):

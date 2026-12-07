@@ -59,6 +59,7 @@ td:first-child { width: 140px; color: #52606d; }
 .conflict { background: #fff7e6; }
 .missing { background: #fef2f2; }
 
+h3 { margin: 18px 0 4px; font-size: 15px; }
 .chat { display: grid; gap: 8px; margin: 12px 0; }
 .bubble {
   max-width: 85%;

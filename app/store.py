@@ -61,6 +61,10 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+class ApplicationExists(Conflict):
+    pass
+
+
 class DraftNotReady(ValueError):
     def __init__(self, keys):
         super().__init__("Draft still has unresolved required fields")
@@ -244,7 +248,9 @@ class Store:
                     (candidate_id, command.job_id),
                 ).fetchone()
                 if existing:
-                    raise Conflict("An application already exists for this job", existing["version"])
+                    raise ApplicationExists(
+                        "该岗位已有应聘记录，不能重复创建", existing["version"]
+                    )
                 application_id = uuid4().hex
             else:
                 old = self._get_row(conn, application_id)
