@@ -90,3 +90,21 @@ CREATE TABLE IF NOT EXISTS write_receipts (
     response_json TEXT NOT NULL,
     PRIMARY KEY (actor_id, request_id)
 );
+
+CREATE TABLE IF NOT EXISTS ai_calls (
+    id TEXT PRIMARY KEY NOT NULL,
+    purpose TEXT NOT NULL CHECK (purpose IN ('extract', 'question', 'summary')),
+    model TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('live', 'replay')),
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'settled', 'unverified')),
+    reserved_micro INTEGER NOT NULL CHECK (reserved_micro > 0),
+    settled_micro INTEGER CHECK (settled_micro >= 0),
+    input_tokens INTEGER CHECK (input_tokens >= 0),
+    output_tokens INTEGER CHECK (output_tokens >= 0),
+    elapsed_ms INTEGER CHECK (elapsed_ms >= 0),
+    error_code TEXT,
+    application_id TEXT,
+    draft_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);

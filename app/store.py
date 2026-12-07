@@ -35,6 +35,8 @@ FIELDS = TypeAdapter(list[Field])
 SCREENING_ACTION = TypeAdapter(ScreeningAction)
 IDENTIFIER = TypeAdapter(ID)
 SHORT_TEXT = TypeAdapter(Text)
+BUDGET_MICRO = 10_000_000
+AI_PURPOSES = ("extract", "question", "summary")
 
 
 class NotFound(LookupError):
@@ -49,6 +51,10 @@ class Conflict(Exception):
     def __init__(self, message, latest_version=None):
         super().__init__(message)
         self.latest_version = latest_version
+
+
+class BudgetExceeded(RuntimeError):
+    pass
 
 
 class Confirmation(Contract):
@@ -476,3 +482,108 @@ class Store:
                 "summary_state": "pending",
                 "sync": sync,
             }
+
+    @staticmethod
+    def _budget_used(conn):
+        row = conn.execute(
+            """SELECT COALESCE(SUM(
+                   CASE WHEN state = 'settled' THEN settled_micro ELSE reserved_micro END
+               ), 0) FROM ai_calls"""
+        ).fetchone()
+        return int(row[0])
+
+    def reserve_ai_call(
+        self, call_id, purpose, model, mode, reserved_micro, *,
+        application_id=None, draft_id=None,
+    ):
+        """Hold a conservative amount before any paid request is sent."""
+        if purpose not in AI_PURPOSES:
+            raise ValueError("Invalid AI call purpose")
+        if mode not in ("live", "replay"):
+            raise ValueError("Invalid AI call mode")
+        if (
+            not isinstance(reserved_micro, int)
+            or isinstance(reserved_micro, bool)
+            or reserved_micro <= 0
+        ):
+            raise ValueError("A reservation must be a positive integer")
+        call_id = IDENTIFIER.validate_python(call_id)
+        model = SHORT_TEXT.validate_python(model)
+        at = utc_now()
+        with self.transaction() as conn:
+            if self._budget_used(conn) + reserved_micro > BUDGET_MICRO:
+                raise BudgetExceeded("The model budget would be exceeded")
+            conn.execute(
+                """INSERT INTO ai_calls
+                   (id, purpose, model, mode, state, reserved_micro, application_id,
+                    draft_id, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?)""",
+                (call_id, purpose, model, mode, reserved_micro, application_id, draft_id, at, at),
+            )
+
+    def settle_ai_call(self, call_id, settled_micro, input_tokens, output_tokens, elapsed_ms):
+        """Replace the reservation with actual usage and release the excess."""
+        for name, value in (
+            ("settled_micro", settled_micro),
+            ("input_tokens", input_tokens),
+            ("output_tokens", output_tokens),
+            ("elapsed_ms", elapsed_ms),
+        ):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT reserved_micro, state FROM ai_calls WHERE id = ?", (call_id,)
+            ).fetchone()
+            if row is None:
+                raise NotFound("AI call does not exist")
+            if row["state"] != "reserved":
+                return False
+            at = utc_now()
+            if settled_micro > row["reserved_micro"]:
+                conn.execute(
+                    """UPDATE ai_calls SET state = 'unverified',
+                       error_code = 'usage_exceeds_reservation', input_tokens = ?,
+                       output_tokens = ?, elapsed_ms = ?, updated_at = ? WHERE id = ?""",
+                    (input_tokens, output_tokens, elapsed_ms, at, call_id),
+                )
+                return False
+            conn.execute(
+                """UPDATE ai_calls SET state = 'settled', settled_micro = ?,
+                   input_tokens = ?, output_tokens = ?, elapsed_ms = ?, updated_at = ?
+                   WHERE id = ?""",
+                (settled_micro, input_tokens, output_tokens, elapsed_ms, at, call_id),
+            )
+            return True
+
+    def mark_ai_call_unverified(self, call_id, error_code, elapsed_ms=None):
+        """Keep the full reservation when usage or the bill cannot be confirmed."""
+        if not isinstance(error_code, str) or not error_code or len(error_code) > 100:
+            raise ValueError("An error code is required")
+        if elapsed_ms is not None and (
+            not isinstance(elapsed_ms, int)
+            or isinstance(elapsed_ms, bool)
+            or elapsed_ms < 0
+        ):
+            raise ValueError("elapsed_ms must be a non-negative integer")
+        with self.transaction() as conn:
+            changed = conn.execute(
+                """UPDATE ai_calls SET state = 'unverified', error_code = ?,
+                   elapsed_ms = COALESCE(?, elapsed_ms), updated_at = ?
+                   WHERE id = ? AND state = 'reserved'""",
+                (error_code, elapsed_ms, utc_now(), call_id),
+            ).rowcount
+            if conn.execute("SELECT 1 FROM ai_calls WHERE id = ?", (call_id,)).fetchone() is None:
+                raise NotFound("AI call does not exist")
+            return changed > 0
+
+    def ai_budget_used(self):
+        with closing(self._connect()) as conn:
+            return self._budget_used(conn)
+
+    def get_ai_call(self, call_id):
+        with closing(self._connect()) as conn:
+            row = conn.execute("SELECT * FROM ai_calls WHERE id = ?", (call_id,)).fetchone()
+            if row is None:
+                raise NotFound("AI call does not exist")
+            return dict(row)
