@@ -3,24 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HR_AI 候选人建档</title>
+  <title>HR_AI 招聘工作台</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header>
-    <h1>HR_AI 候选人建档</h1>
-    <p class="note">仅使用虚构简历。确认前不会生成正式应聘记录。</p>
+    <h1>HR_AI 招聘工作台</h1>
+    <p class="note">仅使用虚构数据。测评邀请和 Offer 均为模拟，不发送真实消息。</p>
     <button id="logout" hidden>退出</button>
   </header>
 
   <main>
     <section id="login-panel" class="card">
-      <h2>候选人登录</h2>
+      <h2>登录</h2>
       <form id="login-form">
         <label>账号 <input id="account" value="candidate-01" required></label>
         <label>密码 <input id="password" type="password" required></label>
         <button type="submit">登录</button>
       </form>
+      <p class="note">演示账号：candidate-01、hr-1、interviewer-1、manager-1。口令由运行环境提供。</p>
     </section>
 
     <section id="intake-panel" class="card" hidden>
@@ -49,6 +50,85 @@
         <button id="confirm" type="submit">保存并确认</button>
       </form>
       <p id="result" class="success" hidden></p>
+    </section>
+
+    <section id="workspace-panel" hidden>
+      <div class="card toolbar">
+        <strong id="role-label"></strong>
+        <label class="inline">岗位筛选
+          <select id="filter-job"><option value="">全部</option></select>
+        </label>
+        <span id="revision" class="note"></span>
+        <span class="badge">模拟数据</span>
+        <span id="workspace-status" class="note"></span>
+      </div>
+
+      <div class="layout">
+        <section class="card">
+          <h2>应聘记录</h2>
+          <table>
+            <thead>
+              <tr><th>应聘编号</th><th>岗位</th><th>阶段</th><th>下一步</th><th>更新</th></tr>
+            </thead>
+            <tbody id="application-rows"></tbody>
+          </table>
+          <p id="application-empty" class="note" hidden>暂无应聘记录</p>
+        </section>
+
+        <section id="detail-panel" class="card" hidden>
+          <h2>应聘详情</h2>
+          <p id="detail-summary" class="note"></p>
+          <h3>已确认资料</h3>
+          <table><tbody id="detail-fields"></tbody></table>
+          <h3>下一步操作</h3>
+          <div id="action-area"></div>
+          <h3>历史</h3>
+          <table>
+            <thead><tr><th>时间</th><th>角色</th><th>动作</th><th>阶段</th><th>备注</th></tr></thead>
+            <tbody id="detail-history"></tbody>
+          </table>
+          <h3>外部同步</h3>
+          <table>
+            <thead><tr><th>平台</th><th>模式</th><th>状态</th><th>失败原因</th><th></th></tr></thead>
+            <tbody id="detail-sync"></tbody>
+          </table>
+        </section>
+      </div>
+
+      <section id="dashboard-panel" class="card" hidden>
+        <h2>看板 <span class="badge">模拟</span></h2>
+        <h3>岗位阶段分布</h3>
+        <table>
+          <thead><tr><th>岗位</th><th>阶段</th><th>数量</th></tr></thead>
+          <tbody id="stage-rows"></tbody>
+        </table>
+        <p id="stage-empty" class="note" hidden>暂无数据</p>
+        <h3>待办</h3>
+        <table>
+          <thead><tr><th>应聘编号</th><th>负责人</th><th>类型</th><th>截止</th></tr></thead>
+          <tbody id="todo-rows"></tbody>
+        </table>
+        <p id="todo-empty" class="note" hidden>暂无待办</p>
+        <h3>Offer 统计</h3>
+        <table>
+          <thead><tr><th>批次</th><th>发出</th><th>接受</th><th>拒绝</th><th>待回复</th><th>逾期</th><th>接受率</th></tr></thead>
+          <tbody id="offer-rows"></tbody>
+        </table>
+        <p id="offer-empty" class="note" hidden>暂无数据</p>
+      </section>
+
+      <section id="simulation-panel" class="card" hidden>
+        <h2>模拟群与台账 <span class="badge">模拟</span></h2>
+        <h3>模拟群消息</h3>
+        <ul id="sim-messages" class="messages"></ul>
+        <p id="sim-message-empty" class="note" hidden>暂无消息</p>
+        <h3>模拟台账</h3>
+        <table>
+          <thead><tr><th>应聘编号</th><th>岗位</th><th>阶段</th><th>负责人</th><th>更新</th><th>HR 备注</th></tr></thead>
+          <tbody id="sim-rows"></tbody>
+        </table>
+        <p id="sim-empty" class="note" hidden>暂无台账记录</p>
+      </section>
     </section>
   </main>
 

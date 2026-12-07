@@ -9,7 +9,7 @@
 
 body { margin: 0; padding: 24px; }
 
-header { max-width: 880px; margin: 0 auto 20px; position: relative; }
+header { max-width: 1180px; margin: 0 auto 20px; position: relative; }
 header h1 { margin: 0 0 6px; font-size: 24px; }
 header button { position: absolute; right: 0; top: 0; }
 
@@ -17,7 +17,7 @@ header button { position: absolute; right: 0; top: 0; }
 .error { color: #b42318; }
 .success { color: #067647; font-weight: 600; }
 
-main { max-width: 880px; margin: 0 auto; display: grid; gap: 16px; }
+main { max-width: 1180px; margin: 0 auto; display: grid; gap: 16px; }
 
 .card {
   background: #fff;
@@ -69,3 +69,60 @@ h3 { margin: 18px 0 4px; font-size: 15px; }
 }
 .bubble.assistant { background: #eef2f7; justify-self: start; }
 .bubble.user { background: #dbeafe; justify-self: end; }
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+}
+
+.toolbar .inline { margin: 0; display: flex; align-items: center; gap: 6px; }
+.toolbar select { width: auto; margin: 0; }
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #fff3cd;
+  color: #7a4b00;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(420px, 1fr); gap: 16px; }
+@media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+
+#application-rows tr { cursor: pointer; }
+#application-rows tr:hover { background: #f0f6ff; }
+#application-rows tr.selected { background: #dbeafe; }
+
+.action-form {
+  border: 1px solid #e4e7eb;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  display: grid;
+  gap: 8px;
+}
+.action-form strong { font-size: 14px; }
+.action-form input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid #bcccdc;
+  border-radius: 4px;
+}
+.action-form button { justify-self: start; }
+.options { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.options .inline { margin: 0; display: flex; align-items: center; gap: 4px; }
+
+button.small { padding: 4px 10px; font-size: 12px; }
+input.remark {
+  width: 140px;
+  padding: 5px 8px;
+  border: 1px solid #bcccdc;
+  border-radius: 4px;
+}
+
+.messages { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 10px; }
+.message { background: #f7f9fc; border: 1px solid #e4e7eb; border-radius: 6px; padding: 10px 12px; }

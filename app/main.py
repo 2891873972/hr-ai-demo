@@ -8,14 +8,14 @@ from pathlib import Path
 from secrets import token_bytes, token_urlsafe
 from threading import Lock, Thread
 from time import monotonic, sleep
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import StringConstraints, model_validator
+from pydantic import AwareDatetime, Field as Rule, StringConstraints, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -27,6 +27,7 @@ from .contracts import (
     Draft,
     FieldKey,
     Role,
+    Stage,
     Text,
     Version,
 )
@@ -115,6 +116,37 @@ class RemarkUpdate(Contract):
 
 class SyncRetry(Contract):
     version: Version
+
+
+class StageCount(Contract):
+    job_id: ID
+    stage: Stage
+    count: Annotated[int, Rule(ge=0)]
+
+
+class TodoItem(Contract):
+    application_id: ID
+    owner_id: ID
+    kind: str
+    due_at: AwareDatetime | None
+
+
+class OfferBatch(Contract):
+    batch: ID
+    sent: Annotated[int, Rule(ge=0)]
+    accepted: Annotated[int, Rule(ge=0)]
+    declined: Annotated[int, Rule(ge=0)]
+    pending: Annotated[int, Rule(ge=0)]
+    overdue: Annotated[int, Rule(ge=0)]
+    rate: float | None
+
+
+class Dashboard(Contract):
+    revision: Version
+    stages: list[StageCount]
+    todos: list[TodoItem]
+    offers: list[OfferBatch]
+    simulated: Literal[True]
 
 
 class ApiError(Exception):
@@ -232,6 +264,7 @@ def create_app(
             store.create_job(*job, if_missing=True)
         store.fail_unfinished_drafts()
     store.check_offer_deadlines()
+    store.flush_sync()
     if owned_store:
         def check_deadlines():
             while True:
@@ -389,6 +422,25 @@ def create_app(
     @routes.get("/applications/{application_id}")
     def application_detail(application_id: ID, actor: CurrentActor):
         return store.get_application_detail(application_id, actor.user_id, actor.role, actor.job_ids)
+
+    @routes.get("/dashboard", response_model=Dashboard, response_model_exclude_none=False)
+    def dashboard(
+        actor: CurrentActor,
+        job_id: ID | None = None,
+        batch: str | None = None,
+        since: int | None = None,
+    ):
+        snapshot = store.dashboard(
+            actor.user_id,
+            actor.role,
+            actor.job_ids,
+            job_id=job_id,
+            batch=batch,
+            since=since,
+        )
+        if snapshot is None:
+            return Response(status_code=204)
+        return snapshot
 
     @routes.post("/applications/{application_id}/actions", response_model=Application)
     def application_action(

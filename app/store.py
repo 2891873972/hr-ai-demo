@@ -488,6 +488,86 @@ class Store:
                 ]
         return summarize_offers(offers, moment)
 
+    def dashboard(self, actor_id, role, assigned_job_ids=(), *, job_id=None, batch=None, since=None, now=None):
+        """Return the HR dashboard snapshot, or None when the revision is unchanged."""
+        role = Role(role)
+        if role != Role.HR:
+            raise Forbidden("Only HR may read the dashboard")
+        if batch is not None:
+            batch = IDENTIFIER.validate_python(batch)
+        moment = datetime.fromisoformat(now) if now else datetime.fromisoformat(utc_now())
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN")
+            visible = {
+                job["id"] for job in self._visible_jobs(conn, actor_id, role, assigned_job_ids)
+            }
+            if job_id is not None:
+                job_id = IDENTIFIER.validate_python(job_id)
+                if not conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone():
+                    raise NotFound("Job does not exist")
+                if job_id not in visible:
+                    raise Forbidden("The user has no access to this job")
+                visible = {job_id}
+            revision = conn.execute(
+                "SELECT revision FROM dashboard_state WHERE id = 1"
+            ).fetchone()[0]
+            if since is not None and since == revision:
+                return None
+            stages = []
+            todos = []
+            offers = []
+            if visible:
+                markers = ", ".join("?" for _ in visible)
+                stages = [
+                    {"job_id": row["job_id"], "stage": row["stage"], "count": row["count"]}
+                    for row in conn.execute(
+                        f"""SELECT job_id, stage, count(*) AS count FROM applications
+                            WHERE job_id IN ({markers}) GROUP BY job_id, stage""",
+                        tuple(visible),
+                    )
+                ]
+                order = {stage: index for index, stage in enumerate(Stage)}
+                stages.sort(key=lambda item: (item["job_id"], order[Stage(item["stage"])]))
+                todos = [
+                    {
+                        "application_id": row["application_id"],
+                        "owner_id": row["owner_id"],
+                        "kind": row["kind"],
+                        "due_at": row["due_at"],
+                    }
+                    for row in conn.execute(
+                        f"""SELECT todos.application_id, todos.owner_id, todos.kind,
+                                   todos.due_at
+                            FROM todos JOIN applications ON applications.id = todos.application_id
+                            WHERE applications.job_id IN ({markers})
+                            ORDER BY todos.due_at, todos.application_id""",
+                        tuple(visible),
+                    )
+                ]
+                offers = [
+                    Offer.model_validate_json(row["offer_json"])
+                    for row in conn.execute(
+                        f"""SELECT offer_json FROM applications
+                            WHERE job_id IN ({markers}) AND offer_json IS NOT NULL""",
+                        tuple(visible),
+                    )
+                ]
+        if batch is not None:
+            offers = [offer for offer in offers if offer.batch == batch]
+            stats = summarize_offers(offers, moment) if offers else [{
+                "batch": batch, "sent": 0, "accepted": 0, "declined": 0,
+                "pending": 0, "overdue": 0, "rate": None,
+            }]
+        else:
+            stats = summarize_offers(offers, moment)
+        return {
+            "revision": revision,
+            "stages": stages,
+            "todos": todos,
+            "offers": stats,
+            "simulated": True,
+        }
+
     @staticmethod
     def _update_stage(conn, application_id, stage, version, next_action, at):
         conn.execute(
