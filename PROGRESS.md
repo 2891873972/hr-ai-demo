@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 15/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 16/19 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -536,6 +536,26 @@ header prefill: 3/3; rule examples: 4/4
 | 干净机按 README 安装复现 | 未执行，仍标 [未验证] |
 | 页面入口与命令 | 已与 `app/main.py`、`app/resume.py`、`app/ai.py` 及 `requirements.txt` 核对 |
 
+## T19 验证记录 · 2026-12-07
+
+**验证通过，真实模型的端到端确认未重跑。** 接通确认后的 AI 摘要与模拟群推送，已完成核对本地提交 `d5ceb7c`。
+
+- `applications` 新增 `summary_text`、`summary_origin`、`summary_state`。新库由 `schema.sql` 建列；旧库在 `Store` 启动时检查 `PRAGMA table_info` 并补列，本地演示库迁移后 4 条记录均为 `pending`。
+- 候选人确认后，接口读取当前快照中已确认的学校、学历、专业、方向、城市、到岗时间，调用 `build_summary` 生成摘要并保存来源；`Detail.summary`、`summary_origin`、`summary_state` 返回真实值，工作台详情页展示“摘要”区块。
+- 摘要通过校验后自动排队 1 条模拟企微消息，消息正文直接使用摘要文本，不再单独拼接字段；重复确认不重复计费或新增消息。
+- 未配置模型、无可用事实或摘要校验失败时，状态记为 `failed`，不排队群消息，仅保留腾讯台账事件；阶段流转不受影响。补交资料确认时摘要重置为 `pending` 并重新生成。
+- 补问、提取与摘要调用均写入 `ai_calls`，摘要调用带应聘编号。真实模型经该接口的完整确认未重跑，摘要效果仍以 T14 的 3/3 结果为准；供应商账单仍 [未验证]。
+
+| 项目 | 验证结果 |
+|---|---|
+| `python -B -m unittest discover -s tests -p test_intake.py -v` | `Ran 9 tests in 4.597s` · `OK` |
+| `python -B -m unittest discover -s tests -p test_regression.py -v` | `Ran 4 tests in 0.897s` · `OK` |
+| `python -B -m unittest discover -s tests -v` | `Ran 93 tests in 25.998s` · `OK` |
+| 摘要与群消息 | 状态 `ready`、来源 `replay`；正文含应聘编号与“意向工作地：杭州”，不含姓名；模拟群消息正文与摘要一致 |
+| 重复确认 | 应聘记录仍 1 条，`ai_calls` 保持 3 条，不重复生成摘要 |
+| 无模型确认 | 摘要 `failed`，群消息 0 条，`sync_events` 仅 1 条腾讯台账事件 |
+| 本地库迁移 | 新增 3 列成功，历史记录为 `pending` |
+
 ## 任务列表
 
 ### 开发环境与数据
@@ -637,3 +657,8 @@ header prefill: 3/3; rule examples: 4/4
   - 改动范围为 README.md。
   - 验证时在干净环境按 README 的安装、启动、测试、构建说明操作。运行全套离线测试，检查 Git 跟踪文件与逐任务提交历史。
   - 验收要求 — 网页可打开，离线测试通过，无密钥、数据库或真实简历入库。说明无需前端编译，附完整招聘流程方案、演示路径、实测结果和未验证项。T14–T16 的真实验收状态逐项列出。
+
+- [x] **T19 接通 AI 摘要与模拟群推送**（F2、F4、F6，依赖 T8、T12、T18）
+  - 改动范围为 app/schema.sql、app/store.py、app/main.py、app/ai.py、app/static/、tests/test_intake.py、tests/test_regression.py、README.md。
+  - 验证时运行单项与全套测试，确认确认后摘要可溯源并自动排队模拟群消息；无模型或摘要失败时不推送；重复确认不重复计费。
+  - 验收要求 — 摘要状态为 `ready` 且正文含应聘编号与已确认城市；模拟群消息与摘要一致；失败路径仅保留台账事件；全套离线测试通过。
