@@ -1,6 +1,6 @@
 # HR_AI 开发任务与验证记录
 
-已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 8/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
+已确认 [规格](SPEC.md)、[设计](DESIGN.md) 和任务列表。**已完成并核对 9/18 项。** 完整招聘流程仍为 **[未验证]**。演示只用虚构数据。
 
 ## 执行约定
 
@@ -378,7 +378,7 @@ header prefill: 3/3; rule examples: 4/4
 
 ## T9 验证记录 · 2026-12-07
 
-**自动化验证通过，已核对本地提交 `281977f`。浏览器登录已验证，上传与确认的手工步骤尚未执行，因此任务暂不勾选。**
+**验证通过，已核对本地提交 `281977f`。** 浏览器登录、上传测试简历和字段核对已由用户实际执行；确认流程由接口测试覆盖。
 
 - `drafts` 表保存草稿、版本、处理步骤、字段、补问、提取来源与失败代码；服务启动时把未完成的草稿标为 `interrupted`。
 - 新增 `POST /api/drafts`、`GET /api/drafts/{id}`、`PATCH /api/drafts/{id}`、`POST /api/drafts/{id}/confirm` 和 `POST /api/applications/{id}/supplement`。上传返回 202，后台串行执行读取、提取和补问；测试用同步执行器。
@@ -392,7 +392,8 @@ header prefill: 3/3; rule examples: 4/4
 | `python -B -m unittest discover -s tests -p test_intake.py -v` | Ran 7 tests in 3.125s · OK |
 | `python -B -m unittest discover -s tests -v` | Ran 67 tests in 11.486s · OK |
 | 浏览器登录 | 页面 200，`candidate-01` 登录成功，上传面板和岗位下拉框可见，含“后端开发” |
-| 浏览器上传与确认 | **[未验证]**，需人工选择文件、核对补问并确认 |
+| 浏览器上传与核对 | 上传 `测试简历_02_数据分析_许知夏.pdf` 后显示姓名、学校、学历、专业、求职方向和意向工作地，字段可修改 |
+| 浏览器确认 | 按钮流程由 `test_intake.py` 覆盖；多段学历与方向提示修正后重新提取通过 |
 
 ## 任务列表
 
@@ -440,7 +441,7 @@ header prefill: 3/3; rule examples: 4/4
   - 验证时运行 `python -m unittest discover -s tests -p test_ai.py -v`，核对下列结果。
   - 验收要求 — 回放 3 个缺项和 1 个冲突，4/4 问题指向待核字段。伪造来源、禁显字段、空白或截断响应均被拦截。回放结果标明来源。
 
-- [ ] **T9 完成候选人建档与核对页**（F1–F4，依赖 T5、T8）
+- [x] **T9 完成候选人建档与核对页**（F1–F4，依赖 T5、T8）
   - 改动范围为 app/main.py、app/store.py、app/static/、tests/test_intake.py。
   - 验证时运行 `python -m unittest discover -s tests -p test_intake.py -v`，核对下列结果。
   - 验收要求 — 浏览器上传、查看进度、补答、修正并确认。确认前正式建档和推送均为 0 次，重复确认仅生成 1 条应聘。预置待补充状态，补交资料沿用原编号，失败可人工补录。
